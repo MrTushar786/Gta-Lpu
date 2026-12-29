@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^6.0.1",
+    "@fontsource/inter": "^6.0.1",
+    "esbuild": "^0.25.10",
+    "playwright-core": "^1.49.1",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "sharp": "^0.34.3"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node check.mjs",
+    "review": "node test.mjs more"
+  }
+}

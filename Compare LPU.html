@@ -1,0 +1,27 @@
+﻿<!doctype html><html lang="hi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LPU • Photo and game comparison</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111820;color:#f6f4ed;font:16px/1.6 "Segoe UI",sans-serif}main{margin:auto;width:min(1400px,94%);padding:4vw 0 6vw}a{color:#ffa452;text-decoration:none}
+h1,h2{margin:0;line-height:1.24}h1{font-size:clamp(28px,4vw,58px);letter-spacing:-.02em}h2{font-size:26px}p{margin:.65em 0;color:#cad1d7}article{border-top:1px solid #42515d;margin-top:28px;padding:24px 0 10px}span{color:#ffa452;font-size:14px;font-weight:bold;letter-spacing:.12em}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}figure{margin:0;min-width:0}img{width:100%;height:auto;display:block}figcaption{padding:8px 0;color:#cedae2;font-size:14px}nav{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0}nav a{border:1px solid #586570;padding:5px 11px;border-radius:6px;color:white}nav a:hover{border-color:#ffad68}small{display:block;font-size:15px;color:#ccd5dc;margin-top:10px}@media(max-width:750px){.pair{grid-template-columns:1fr}}</style>
+<main><span> LPU &nbsp; / &nbsp; CAMPUS LIFE </span>
+<h1>असली फ़ोटो और गेम का मिलान</h1>
+<p>हर जोड़ी में पहले LPU की फ़ोटो है, फिर उसी जगह का 3D मॉडल। फ़ोटो या रेंडर पर क्लिक करके बड़ा देखें। <a href="Play%20LPU.html">गेम खोलें</a> और F दबाकर यही कैमरा एंगल देखें।</p>
+<nav></nav><div id="pairs"></div><p>इन बाहरी और अंदरूनी दृश्यों का अनुपात तस्वीरों से अनुमानित है। नक्शे के लिए <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a> के डेटा का उपयोग हुआ है। ये चित्र <a href="https://www.lpu.in/about-lpu/infrastructure.php">LPU की आधिकारिक गैलरी</a> से लिए गए हैं।</p></main>
+<script>
+const rows=[
+['Open Air Theatre','architectural-marvels','theatre','14 खंड, चार कतारों में गोल खुले हिस्से, ईंट के पुल और गमलों वाला त्रिकोण।','दोनों किनारों की सीढ़ियों के मोड़ और नीचे की खुली जगहें अभी अलग हैं। यह गैलरी का बिना लोगो वाला दृश्य है।'],
+['Uni Hospital','unihospital','hospital','कंक्रीट की दो दीवारें, बीच में धँसा प्रवेश द्वार और ऊपर जालीदार शेड।','रैंप, खंभों और कंक्रीट की सतह का विवरण कम है। यह रेंडर खड़ी गाड़ियों के बिना है।'],
+['Palm avenue','green-campus','circle','बीच में गोल निशान, हरियाली और दोनों ओर पाम के पेड़।','पेड़ों की घनी पत्तियाँ और सड़क की असली पक्की सतह का अंतर दिखता है।'],
+['Indoor Stadium','indoor-sports-complex','stadium','चौड़ी सफ़ेद छत, नीचे ईंटें, खिलाड़ियों के चित्र और साइड का शेड।','दीवार की कलाकृति और छत का घुमाव सरल रखे गए हैं।'],
+['Girls Hostels','girls-hostel','hostel','ईंट की कई मंज़िला इमारतें और कमरों की कतारें।','फ़ोटो Girls Hostel 2 की है। वह कौन सी इमारत है, यह पक्का नहीं हो पाया, इसलिए उसका नंबर बोर्ड, नीचे के खंभे और बालकनी गेम में नहीं हैं।'],
+['Academic blocks','infrastructure','aerial','थिएटर के दोनों ओर विंग, हरे काँच के कोने, सीढ़ियाँ, पार्किंग और बगीचा।','ब्लॉकों की ऊँचाई, छतों पर लगी मशीनें और सामने के रास्तों में अंतर है।'],
+['Uni Mall','uni-mall','in-mall','बीच में खुला एट्रियम, बाईं ओर एस्केलेटर, सफ़ेद बालकनियाँ और दुकानें।','ऊपर की मंज़िलें और एस्केलेटर केवल दृश्य के लिए हैं।'],
+['Swimming pool','swimming-pool-lpu','in-swim','नीली और पीली पट्टियाँ, अलग लेन और छत के नीचे स्टील की बीम।','पूल का नाप, लाइट और आसपास के उपकरण अलग हैं।'],
+['Classroom','classroom','in-class','तीन सेक्शन, नीली कुर्सियाँ, गहरे रंग की सामने की दीवार और प्रोजेक्टर।','वास्तविक कक्षा की ढलान, सीटों की गिनती और दीवारों का नाप अनुमानित है।']]
+for(let [i,[title,src,game,match,diff]] of rows.entries()){
+ document.querySelector('nav').innerHTML+='<a href="#'+game+'">'+title+'</a>'
+ const fig=(file,label)=>'<figure><figcaption>'+label+'</figcaption><a href="review/'+file+'" target="_blank"><img alt="'+title+'" src="review/'+file+'"></a></figure>'
+ document.getElementById('pairs').innerHTML+='<article id="'+game+'"><span>0'+(i+1)+'</span><h2>'+title+'</h2><p>'+match+'</p><div class="pair">'+fig('research/'+src+'.webp','LPU &nbsp; · &nbsp; <a href="https://www.lpu.in/lpu-assets/images/about-lpu/infrastructure/large/'+src+'.webp">मूल फ़ोटो ↗</a>')+fig(game+'.jpg','Campus Life &nbsp; · &nbsp; 3D रेंडर')+'</div><small>'+diff+'</small></article>'
+}
+</script></html>

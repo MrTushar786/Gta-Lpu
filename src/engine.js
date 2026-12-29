@@ -1,0 +1,219 @@
+import * as T from 'three'
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
+import {surfaceState} from './materials'
+import {createSkySystem} from './sky'
+export {T}
+export const $=id=>document.getElementById(id), pi=Math.PI, sin=Math.sin, cos=Math.cos, clamp=T.MathUtils.clamp
+export let seed=71234
+export function rand(){seed=seed*16807%2147483647;return seed/2147483647}
+export const scene=new T.Scene(), camera=new T.PerspectiveCamera(62,1,.055,840)
+export const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:true,powerPreference:'high-performance'})
+renderer.shadowMap.enabled=true
+renderer.shadowMap.type=T.PCFSoftShadowMap
+// Single ACES Filmic output transform: Light mode tone-maps in WebGL; Full mode tone-maps inside createPost()
+renderer.toneMapping=T.ACESFilmicToneMapping
+export const EXPOSURE=0.95
+renderer.toneMappingExposure=EXPOSURE
+export const sunDir=new T.Vector3(0.6,0.22,0.7).normalize()
+export const atmos={
+  fogColor:new T.Color(0xdcc2b0),
+  sunFog:new T.Color(0xffb56e),
+  gold:0.65,
+  night:0,
+  day:1,
+  density:0.0022,
+  inside:false,
+}
+export function resize(){
+ // Cap drawing buffer crisply (~1920px wide / 1.25x DPR) for locked 60+ FPS on high-DPI laptops
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.25,1920/innerWidth))
+ renderer.setSize(innerWidth,innerHeight,false)
+ camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()
+}
+onresize=resize;resize()
+const loader=new T.TextureLoader()
+const textures={}
+let skySys
+export async function loadTextures(){
+ await Promise.all(Object.entries(ASSETS).filter(([name])=>name!=='evening'&&name!=='sky').map(async ([name,url])=>{
+  const t=await loader.loadAsync(url)
+  t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;t.wrapS=t.wrapT=T.RepeatWrapping
+  textures[name]=t
+ }))
+ skySys=createSkySystem(renderer,scene)
+ skySys.update({sunDir,day:1,gold:.75,night:0,time:17.1,inside:false,elapsed:0})
+}
+export function painted(w,h,fn){
+ const c=document.createElement('canvas');c.width=w;c.height=h
+ fn(c.getContext('2d'),w,h)
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;t.wrapS=t.wrapT=T.RepeatWrapping;return t
+}
+const mats=new Map()
+export function mat(c,props){
+ if(c.isMaterial)return c
+ if(!props&&mats.has(c))return mats.get(c)
+ const m=new T.MeshStandardMaterial({color:c,roughness:.82,...props})
+ if(!props)mats.set(c,m)
+ return m
+}
+export function tex(id,x=1,y=1,color=0xffffff){
+ const key=[id,x,y,color].join(':')
+ if(!mats.has(key)){
+  const t=textures[id].clone();t.repeat.set(x,y);t.needsUpdate=true
+  const m=mat(color,{map:t});if(id==='grey_tiles')m.color.multiplyScalar(1.62)
+  mats.set(key,m)
+ }
+ return mats.get(key)
+}
+const cube=new T.BoxGeometry(),round=new RoundedBoxGeometry(1,1,1,2,.19),sphere=new T.SphereGeometry(.5,14,11),cylinder=new T.CylinderGeometry(1,1,1,20),sheet=new T.PlaneGeometry()
+export function group(parent,x=0,y=0,z=0,rot=0){
+ const g=new T.Group();parent.add(g);g.position.set(x,y,z);g.rotation.y=rot;return g
+}
+export function mesh(p,g,m,x,y,z,w=1,h=1,d=1,shadow=true){
+ const o=new T.Mesh(g,mat(m));o.position.set(x,y,z);o.scale.set(w,h,d)
+ o.castShadow=shadow;o.receiveShadow=true;p.add(o);return o
+}
+export const box=(p,c,x,y,z,w,h,d,rot=0)=>{let b=mesh(p,cube,c,x,y,z,w,h,d);b.rotation.y=rot;return b}
+export const soft=(p,c,x,y,z,w,h,d)=>mesh(p,round,c,x,y,z,w,h,d)
+export const ball=(p,c,x,y,z,w,h=w,d=w)=>mesh(p,sphere,c,x,y,z,w,h,d)
+export const cyl=(p,c,x,y,z,r,h)=>mesh(p,cylinder,c,x,y,z,r,h,r)
+export const plane=(p,c,x,y,z,w,h,rot=0)=>{const o=mesh(p,sheet,c,x,y,z,w,h,1,false);o.rotation.y=rot;return o}
+export const floor=(p,c,x,y,z,w,d)=>{const o=plane(p,c,x,y,z,w,d);o.rotation.x=-pi/2;return o}
+const rings=new Map()
+export function ring(p,c,x,y,z,r,t){
+ let k=Math.round(t/r*1000)
+ if(!rings.has(k))rings.set(k,new T.TorusGeometry(1,t/r,9,36))
+ return mesh(p,rings.get(k),c,x,y,z,r,r,r)
+}
+export function rod(p,c,a,b,r){
+ const d=new T.Vector3(...b).sub(new T.Vector3(...a)),m=a.map((x,i)=>(x+b[i])/2)
+ const o=cyl(p,c,...m,r,d.length());o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize());return o
+}
+export function sign(p,label,x,y,z,w,h,bg='#182734',fg='#fff',rot=0){
+ const map=painted(768,Math.max(56,Math.round(768*h/w)),(g,W,H)=>{
+  if(bg){g.fillStyle=bg;g.fillRect(0,0,W,H)}
+  g.fillStyle=fg;g.textAlign='center';g.textBaseline='middle';g.font='bold '+(H*.68)+'px Arial'
+  g.fillText(label,W/2,H*.54,W*.94)
+ })
+ return plane(p,new T.MeshBasicMaterial({map,transparent:!bg,alphaTest:.15}),x,y,z,w,h,rot)
+}
+export let contactMat
+export function shade(p,x,y,z,w,d){
+ if(!contactMat)contactMat=new T.MeshBasicMaterial({transparent:true,opacity:.36,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-24,polygonOffsetUnits:-96,map:painted(128,128,g=>{
+  let grad=g.createRadialGradient(64,64,3,64,64,64);grad.addColorStop(0,'#1b120eaf');grad.addColorStop(.55,'#1c141046');grad.addColorStop(1,'#1c141000');g.fillStyle=grad;g.fillRect(0,0,128,128)
+ })})
+ return floor(p,contactMat,x,y,z,w,d)
+}
+// Static meshes share vertex data and draw calls. Keep separate campus sectors for culling.
+export function batch(g,sector=0){
+ g.updateWorldMatrix(true,true)
+ const inverse=g.matrixWorld.clone().invert(),bins=new Map()
+ g.traverse(o=>{
+  if(!o.isMesh)return
+  let k=o.geometry.id+','+o.material.id
+  if(sector)k+=','+Math.round(o.matrixWorld.elements[12]/sector)+','+Math.round(o.matrixWorld.elements[14]/sector)
+  if(!bins.has(k))bins.set(k,[])
+  bins.get(k).push(o)
+ })
+ g.clear()
+ for(const list of bins.values()){
+  const f=list[0],m=new T.InstancedMesh(f.geometry,f.material,list.length)
+  list.forEach((o,i)=>m.setMatrixAt(i,o.matrixWorld.premultiply(inverse)))
+  m.castShadow=f.castShadow;m.receiveShadow=true;g.add(m)
+ }
+}
+const shadowMax=2048
+export const sun=new T.DirectionalLight(0xffcb8d,3.8)
+const hemi=new T.HemisphereLight(0x8bb8f7,0x765c44,1.02)
+scene.add(hemi,sun,sun.target)
+renderer.shadowMap.autoUpdate=false
+renderer.shadowMap.needsUpdate=true
+sun.castShadow=true;sun.shadow.mapSize.set(shadowMax,shadowMax)
+Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:1,far:260})
+sun.shadow.camera.updateProjectionMatrix()
+sun.shadow.bias=-.00022;sun.shadow.normalBias=.026;sun.shadow.radius=1.7
+// Light-weight baseline fog for Light mode & planar reflections; Full mode layers rich height-based aerial perspective in post
+scene.fog=new T.FogExp2(0xd8c4b6,.0016)
+export const lamp=new T.MeshBasicMaterial({color:0xfff0c7})
+const lampColour=new T.Color(0xffdba0)
+// Subtle ground glow decals under street lamps (paired with real PointLights in Full mode)
+export const pool=new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false,blending:T.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-26,polygonOffsetUnits:-104,map:painted(128,128,g=>{
+ const fade=g.createRadialGradient(64,64,2,64,64,64);fade.addColorStop(0,'#ffcf86');fade.addColorStop(.45,'#7a5026');fade.addColorStop(1,'#000');g.fillStyle=fade;g.fillRect(0,0,128,128)
+})})
+// Golden hour peaks shortly before sunset and again just after sunrise
+export const golden=time=>clamp(Math.min(time-5.4,19.4-time),0,1)*clamp(1.55-Math.min(Math.abs(time-17.2),Math.abs(time-7.15)*1.3)/1.55,0,1)
+const noonHaze=new T.Color(0xc2d5e8),duskHaze=new T.Color(0xe6a16e),nightHaze=new T.Color(0x0c1526)
+const skyDay=new T.Color(0x9bc4f7),skyGold=new T.Color(0x7ca2ec),skyNight=new T.Color(0x28436e)
+const earthDay=new T.Color(0x88735b),earthGold=new T.Color(0x785239),earthNight=new T.Color(0x16202e)
+const amber=new T.Color(0xffa450),noonSun=new T.Color(0xfff4e0),moonCol=new T.Color(0x8ab0e6)
+const fwd=new T.Vector3(),snapLight=new T.Matrix4(),snapInv=new T.Matrix4(),tmpP=new T.Vector3(),upVec=new T.Vector3(0,1,0),lastSunPos=new T.Vector3(1e9,0,0),lastSunTarget=new T.Vector3(1e9,0,0)
+export const toSun=new T.Vector3()
+let shadowSpan=48,shadowTick=0
+
+export function light(x,z,time,inside,elapsed=0,fullFx=true){
+ const day=clamp(Math.min(time-5.5,19.4-time),0,1),gold=golden(time),night=clamp(1-day*1.22,0,1)
+ const dusk=clamp(Math.max((time-17.35)/1.35,(6.95-time)/1.1),0,1)
+ surfaceState.night.value=inside?0:dusk
+ // HDR emissive lamps trigger clean optical bloom after dusk without blowing out daylight
+ lamp.color.copy(lampColour).multiplyScalar(1.1+dusk*4.8)
+ pool.opacity=inside?0:dusk*(fullFx?.14:.42)
+ if(contactMat)contactMat.opacity=fullFx?.32:.68
+ // Sun rises in the east, peaks at noon, sets low in the west-south-west
+ const noon=Math.max(0,sin(pi*(time-5.8)/13.6))
+ const el=day<.35?(16+20*night)*pi/180:(9+60*noon*noon)*pi/180
+ const az=(32+118*clamp((time-6.8)/10.6,0,1))*pi/180
+ toSun.set(cos(el)*cos(az),sin(el),cos(el)*sin(az)).normalize()
+ sunDir.copy(toSun)
+ if(skySys){
+  skySys.dome.position.copy(camera.position)
+  skySys.dome.visible=!inside
+  skySys.update({sunDir:toSun,day,gold,night,time,inside,elapsed})
+ }
+ scene.environmentIntensity=inside?.92:(.38+day*.45+gold*.25+night*.2)
+ atmos.fogColor.copy(nightHaze).lerp(noonHaze,day).lerp(duskHaze,gold*.78)
+ atmos.sunFog.set(0xf5a65d).lerp(amber,gold*.65)
+ atmos.gold=gold;atmos.night=night;atmos.day=day;atmos.inside=!!inside
+ atmos.density=inside?.0004:(.0019+gold*.00085+night*.00055)
+ scene.fog.color.copy(atmos.fogColor)
+ scene.fog.density=inside?.0003:(fullFx?.0011:.0024)*(1+gold*.35)
+ // Open sky fills shade with cool cerulean while low grazing sun stays warm amber-gold
+ hemi.color.copy(skyNight).lerp(skyDay,day).lerp(skyGold,gold*.85)
+ hemi.groundColor.copy(earthNight).lerp(earthDay,day).lerp(earthGold,gold*.7)
+ hemi.intensity=inside?1.2:(.40+day*.56-gold*.08)
+ sun.intensity=inside?1.35:(.46+day*3.7+gold*.55)
+ sun.color.copy(moonCol).lerp(noonSun,clamp(day*1.6,0,1)).lerp(amber,gold*.8)
+ sun.shadow.normalBias=inside?.015:.024
+ const wantSpan=inside?22:(camera.position.y>24?105:48)
+ if(Math.abs(wantSpan-shadowSpan)>1){
+  shadowSpan=wantSpan
+  Object.assign(sun.shadow.camera,{left:-shadowSpan,right:shadowSpan,top:shadowSpan,bottom:-shadowSpan})
+  sun.shadow.camera.updateProjectionMatrix()
+  renderer.shadowMap.needsUpdate=true
+ }
+ if(inside){
+  sun.position.set(x-16,58,z-44);sun.target.position.set(x,0,z)
+  if(sun.target.position.distanceToSquared(lastSunTarget)>.04||shadowTick++%3===0){
+   lastSunTarget.copy(sun.target.position);renderer.shadowMap.needsUpdate=true
+  }
+  return
+ }
+ // Forward-offset shadow frustum along camera view so crisp texels cover what the player sees
+ camera.getWorldDirection(fwd);fwd.y=0;if(fwd.lengthSq()>1e-4)fwd.normalize()
+ const lead=camera.position.y>24?8:18
+ const cx=x+fwd.x*lead,cz=z+fwd.z*lead
+ // Light-space texel snapping eliminates crawling shadow edges while moving
+ const texel=(shadowSpan*2)/shadowMax
+ snapLight.lookAt(toSun,tmpP.set(0,0,0),upVec)
+ snapInv.copy(snapLight).invert()
+ tmpP.set(cx,0,cz).applyMatrix4(snapInv)
+ tmpP.x=Math.round(tmpP.x/texel)*texel
+ tmpP.y=Math.round(tmpP.y/texel)*texel
+ tmpP.applyMatrix4(snapLight)
+ sun.target.position.copy(tmpP)
+ sun.position.copy(tmpP).addScaledVector(toSun,140)
+ // Re-render shadow map only when light/view shifted or periodically for animated entities (huge 60fps win)
+ if(sun.target.position.distanceToSquared(lastSunTarget)>.16||sun.position.distanceToSquared(lastSunPos)>.64||shadowTick++%3===0){
+  lastSunTarget.copy(sun.target.position);lastSunPos.copy(sun.position)
+  renderer.shadowMap.needsUpdate=true
+ }
+}
