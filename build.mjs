@@ -16,4 +16,7 @@ for(const [font,w] of [['barlow-condensed',700],['inter',500]]){
 }
 const notices=['three','@fontsource/inter','@fontsource/barlow-condensed'].map(name=>name+'\n'+fs.readFileSync('node_modules/'+name+'/LICENSE','utf8')).join('\n\n')
 page=page.replace('</body>',()=>'<section hidden>'+notices.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</section></body>')
-fs.writeFileSync('Play LPU.html',page.replace('/*game*/',()=>js.outputFiles[0].text.replaceAll('</script','<\\/script')))
+const html=page.replace('/*game*/',()=>js.outputFiles[0].text.replaceAll('</script','<\\/script'))
+fs.writeFileSync('Play LPU.html',html)
+fs.mkdirSync('public',{recursive:true})
+fs.writeFileSync('public/index.html',html)
