@@ -352,13 +352,13 @@ export function nameTag(who){
 // High-speed arcade-sim vehicle specs (v in m/s; 1 m/s = 3.6 km/h) with 6-speed gearbox & torque curve data.
 // Keep rides[0..2] intact for check.mjs (E-cart, Bicycle, Ambulance).
 export const specs={
- 'E-cart':     {r:.25, base:1.93,track:1.34,acc:5.2, brake:11.0,v:19.5,hit:1.14,gears:[2.4,1.5],final:3.8,idle:600,redline:5200,upshift:4700,downshift:1800,peak:3200,drag:.0018,note:'Electric shuttle · 70 km/h'},
- 'Bicycle':    {r:.35, base:1.15,track:0,   acc:5.8, brake:9.5, v:14.5,hit:.58, gears:[3.2,2.1,1.5,1.15],final:1.8,idle:500,redline:3200,upshift:2800,downshift:1100,peak:1900,drag:.0026,note:'Pedal power · 52 km/h'},
- 'Ambulance':  {r:.375,base:2.96,track:1.81,acc:7.8, brake:15.5,v:41.7,hit:1.51,gears:[3.5,2.2,1.55,1.18,.95,.80],final:3.9,idle:800,redline:6000,upshift:5400,downshift:2300,peak:3800,drag:.0018,note:'Emergency van · 150 km/h'},
- 'Sports Car': {r:.35, base:2.72,track:1.82,acc:11.2,brake:20.0,v:54.5,hit:1.32,gears:[3.65,2.30,1.62,1.22,.96,.78],final:3.65,idle:950,redline:8200,upshift:7600,downshift:3200,peak:5800,drag:.0013,note:'Verto GT Coupe · 196 km/h'},
- 'SUV':        {r:.42, base:2.88,track:1.92,acc:8.2, brake:16.5,v:44.5,hit:1.45,gears:[3.8,2.35,1.65,1.22,.98,.82],final:3.95,idle:850,redline:6600,upshift:6000,downshift:2600,peak:4400,drag:.0019,note:'GT-X Off-Roader · 160 km/h'},
- 'Sedan':      {r:.34, base:2.76,track:1.78,acc:8.8, brake:18.0,v:47.2,hit:1.32,gears:[3.55,2.22,1.54,1.16,.92,.76],final:3.72,idle:850,redline:7000,upshift:6400,downshift:2800,peak:4900,drag:.0015,note:'Apex Executive · 170 km/h'},
- 'Campus Bus': {r:.49, base:5.4, track:2.24,acc:5.6, brake:13.0,v:34.7,hit:2.0, gears:[4.1,2.55,1.75,1.28,.96,.78],final:4.3,idle:700,redline:4400,upshift:3900,downshift:1700,peak:2600,drag:.0022,note:'LPU Express · 125 km/h'},
+ 'E-cart':     {r:.25, base:1.93,track:1.34,acc:5.2, brake:9.2, v:19.5,hit:1.14,gears:[2.4,1.5],final:3.8,idle:600,redline:5200,upshift:4700,downshift:1800,peak:3200,drag:.0018,note:'Electric shuttle · 70 km/h'},
+ 'Bicycle':    {r:.35, base:1.15,track:0,   acc:5.8, brake:8.5, v:14.5,hit:.58, gears:[3.2,2.1,1.5,1.15],final:1.8,idle:500,redline:3200,upshift:2800,downshift:1100,peak:1900,drag:.0026,note:'Pedal power · 52 km/h'},
+ 'Ambulance':  {r:.375,base:2.96,track:1.81,acc:7.8, brake:9.6, v:41.7,hit:1.51,gears:[3.5,2.2,1.55,1.18,.95,.80],final:3.9,idle:800,redline:6000,upshift:5400,downshift:2300,peak:3800,drag:.0018,note:'Emergency van · 150 km/h'},
+ 'Sports Car': {r:.35, base:2.72,track:1.82,acc:11.2,brake:12.4,v:54.5,hit:1.32,gears:[3.65,2.30,1.62,1.22,.96,.78],final:3.65,idle:950,redline:8200,upshift:7600,downshift:3200,peak:5800,drag:.0013,note:'Verto GT Coupe · 196 km/h'},
+ 'SUV':        {r:.42, base:2.88,track:1.92,acc:8.2, brake:9.5, v:44.5,hit:1.45,gears:[3.8,2.35,1.65,1.22,.98,.82],final:3.95,idle:850,redline:6600,upshift:6000,downshift:2600,peak:4400,drag:.0019,note:'GT-X Off-Roader · 160 km/h'},
+ 'Sedan':      {r:.34, base:2.76,track:1.78,acc:8.8, brake:10.6,v:47.2,hit:1.32,gears:[3.55,2.22,1.54,1.16,.92,.76],final:3.72,idle:850,redline:7000,upshift:6400,downshift:2800,peak:4900,drag:.0015,note:'Apex Executive · 170 km/h'},
+ 'Campus Bus': {r:.49, base:5.4, track:2.24,acc:5.6, brake:7.2, v:34.7,hit:2.0, gears:[4.1,2.55,1.75,1.28,.96,.78],final:4.3,idle:700,redline:4400,upshift:3900,downshift:1700,peak:2600,drag:.0022,note:'LPU Express · 125 km/h'},
 }
 
 // Smooth bell-curve engine torque multiplier (0.78 base -> 1.0 peak -> 0.80 near redline, 0 past cut)

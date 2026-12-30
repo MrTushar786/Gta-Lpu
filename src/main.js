@@ -12,7 +12,7 @@ import * as rooms from './rooms'
 const icons={sun:'<circle cx="12" cy="12" r="5" fill="currentColor"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/>',star:'<path fill="currentColor" d="m12 2 3 6.5 7 .9-5.1 5 .99 7-5.9-3.3-6.2 3.3 1.1-7-5-5 7.1-.9Z"/>',sound:'<path d="M3 9v6h4l5 4V5L7 9ZM16 8q4 4 0 8M19 5q7 7 0 14"/>',mute:'<path d="M3 9v6h4l5 4V5L7 9ZM16 9l6 6m0-6-6 6"/>',pin:'<path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',pause:'<path stroke-width="4" d="M8 5v14m8-14v14"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',car:'<path d="M3 12 5 6q.3-1 2-1h10q1.6 0 2 1l2 6v6H3Zm0 0h18M5 18v2m14-2v2M6 15h2m8 0h2M2 10h2m16 0h2"/>'}
 const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+icons[k]+'</svg>'
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
-const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0},held={},rides=[],crowd=[]
+const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0,brakePedal:0},held={},rides=[],crowd=[]
 let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',sound=true
 const sfx=createAudioEngine()
@@ -231,7 +231,7 @@ function mapScreen(p=trip||follow||places[0]){
 }
 function reset(){
  reveal=0;viewing=false
- Object.assign(P,{v:0,lat:0,slip:0,steer:0,y:0,vy:0,pitch:.145,pitchTarget:null,gear:1,rpm:800,shiftT:0,shiftCd:0,longG:0});look=0;fp=false;swim=false;lap=0;ballShot=null;tracks.lift()
+ Object.assign(P,{v:0,lat:0,slip:0,steer:0,y:0,vy:0,pitch:.145,pitchTarget:null,gear:1,rpm:800,shiftT:0,shiftCd:0,longG:0,brakePedal:0});look=0;fp=false;swim=false;lap=0;ballShot=null;tracks.lift()
 }
 function travel(p){
  if(indoor)exitRoom()
@@ -545,6 +545,8 @@ function simulate(dt){
   }
   const activeThrottle=P.gear===-1?Math.max(0,-throttle):Math.max(0,throttle)
   const brake=held[' ']||(P.gear===-1?throttle>.05&&P.v<-.3:throttle<-.05&&P.v>.3)
+  // Smooth brake pedal ramp (~0.15s build-up so weight shifts naturally to front tires before peak bite)
+  P.brakePedal=brake?damp(P.brakePedal,1,held[' ']?14:9,dt):0
   const road=onRoad(P.x,P.z,0,true)
   surface=surfaceAt(P.x,P.z)
 
@@ -569,7 +571,7 @@ function simulate(dt){
    // REAL 3D rigidbody cannon-es RaycastVehicle step!
    const prevX=P.x,prevZ=P.z
    const sGrip=road?1:(surface==='hard'?.92:surface==='grass'?.68:.62)
-   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake,engineBrake:P.gear>0?.42:.25})
+   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake*P.brakePedal,engineBrake:P.gear>0?.42:.25})
    const st=v.phys.getState()
    // Verify campus building collision & bounce chassis realistically
    const clear=ok(st.x,st.z)

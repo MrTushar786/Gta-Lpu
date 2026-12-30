@@ -144,7 +144,8 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     if(steer>0){steerL=outer;steerR=inner}else{steerL=-inner;steerR=-outer}
    }
 
-   // Progressive front/rear traction + front-biased brakes (62% front / 38% rear)
+   // Progressive front/rear traction + front-biased brake pressure (62% front / 38% rear)
+   // Pure cannon-es tire friction handles stopping distance & combined slip naturally!
    for(let i=0;i<4;i++){
     const isFront=i<2
     vehicle.setSteeringValue(i===0?steerL:i===1?steerR:0,i)
@@ -152,7 +153,10 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     wheels[i].frictionSlip=mu
     const f=isFront?totalForce*frontShare*.5:totalForce*rearShare*.5
     vehicle.applyEngineForce(f,i)
-    const bForce=brake?p.mass*brakeRate*(isFront?.62:.38):0
+    // IMPORTANT: cannon-es wheel.brake is IMPULSE (N*s per 120Hz substep), NOT force (N)!
+    // Multiply by fixed substep (1/120) so brakeRate equals true m/s^2 deceleration.
+    const bBias=isFront?.31:(drift?.40:.19)
+    const bForce=brake?p.mass*brakeRate*bBias*(1/120):0
     vehicle.setBrake(bForce,i)
    }
 
@@ -176,12 +180,6 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     chassisBody.force.x-=chassisBody.velocity.x/vNorm*dragForce
     chassisBody.force.z-=chassisBody.velocity.z/vNorm*dragForce
     chassisBody.force.y-=Math.min(p.mass*6.5,spdSq*p.mass*p.downforce)
-   }
-
-   // Subtle ABS lateral stabilization when braking straight without handbrake
-   if(brake&&!drift&&vNorm>.5){
-    chassisBody.velocity.x*=Math.exp(-4.5*dt)
-    chassisBody.velocity.z*=Math.exp(-4.5*dt)
    }
 
    // Very light chassis road vibration only on rough off-road terrain (no airborne jumps!)
@@ -213,7 +211,7 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     chassisBody.angularVelocity.x*=.25;chassisBody.angularVelocity.z*=.25
    }
 
-   if(brake&&Math.hypot(chassisBody.velocity.x,chassisBody.velocity.z)<.38){
+   if(brake&&Math.hypot(chassisBody.velocity.x,chassisBody.velocity.z)<.32){
     chassisBody.velocity.x=0;chassisBody.velocity.z=0;chassisBody.angularVelocity.y=0
     tmpEuler.x*=Math.exp(-7*dt);tmpEuler.z*=Math.exp(-7*dt)
     tmpQuat.setFromEuler(tmpEuler)
