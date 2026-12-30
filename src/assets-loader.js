@@ -3,10 +3,9 @@
 // and they automatically replace procedural primitives when served over http(s).
 // Falls back cleanly with zero console errors when running offline (file://) or when files are absent.
 import {T} from './engine'
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js'
-import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js'
 
-const loader=new GLTFLoader()
+const hasGlb=typeof HAS_GLB_MODELS!=='undefined'&&HAS_GLB_MODELS
+let gltfLoader,cloneSkel
 const cache=new Map()
 const canFetch=location.protocol==='http:'||location.protocol==='https:'
 
@@ -24,6 +23,7 @@ export const MODEL_FILES={
 }
 
 async function fetchModel(key){
+ if(!hasGlb)return null
  const url=MODEL_FILES[key]
  if(!canFetch||!url)return null
  if(cache.has(key))return cache.get(key)
@@ -31,8 +31,14 @@ async function fetchModel(key){
   try{
    const head=await fetch(url,{method:'HEAD'})
    if(!head.ok)return null
-   const gltf=await loader.loadAsync(url)
-   return gltf
+   if(!gltfLoader){
+    const [{GLTFLoader},{clone}]=await Promise.all([
+     import('three/addons/loaders/GLTFLoader.js'),
+     import('three/addons/utils/SkeletonUtils.js'),
+    ])
+    gltfLoader=new GLTFLoader();cloneSkel=clone
+   }
+   return await gltfLoader.loadAsync(url)
   }catch{return null}
  })()
  cache.set(key,promise)
@@ -78,7 +84,7 @@ export async function tryEnhanceVehicle(vehicleObj){
 export async function tryEnhanceCharacter(key,targetHeight=1.84){
  const gltf=await fetchModel(key)
  if(!gltf)return null
- const root=cloneSkeleton(gltf.scene)
+ const root=cloneSkel(gltf.scene)
  normalizeModel(root,targetHeight,null)
  const mixer=gltf.animations.length?new T.AnimationMixer(root):null
  const actions={}

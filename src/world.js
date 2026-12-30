@@ -4,19 +4,20 @@ import {reflective,puddle,waterAt,createTracks} from './fx'
 import {finish as weather,dresser} from './materials'
 import {createFlora} from './flora'
 import osm from './osm-map.json'
-export const campus=group(scene), fixed=group(campus),flora=createFlora(campus),walls=[], places=[],roads=[],trees=[],gates=[],lampSpots=[]
+export const campus=group(scene), fixed=group(campus),flora=createFlora(campus),walls=[], places=[],roads=[],trees=[],gates=[],lampSpots=[],props=[],debris=[]
 const concrete=0xdcc2a4,cream=0xf1dfbf,dark=0x23313a,steel=0x67747b
 export const glass=new T.MeshPhysicalMaterial({color:0x132834,roughness:.04,metalness:.06,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:1.75})
 glass.userData.look='window'
 const carGlass=new T.MeshPhysicalMaterial({color:0x16303f,roughness:.04,metalness:.1,clearcoat:1,clearcoatRoughness:.02,envMapIntensity:1.75}),carPaints=new Map()
 carGlass.userData.look='none'
-export function wall(x,z,w,d,h=20){walls.push({x,z,w:w/2,d:d/2,h})}
+export function wall(x,z,w,d,h=20){const o={x,z,w:w/2,d:d/2,h};walls.push(o);return o}
 export function place(name,type,x,z,info,dir=0){const p={name,type,x,z,info,dir,id:places.length};places.push(p);return p}
 
 export const angle=3*pi/4, center=[745,1295], polygons=[]
 const unit=Math.SQRT1_2
 export const local=(x,z)=>[745+(z-x)*unit,1295-(x+z)*unit]
 export const origin=local(0,1.1)
+export const roboPark=[647,1198]
 export const oat=group(fixed,745,0,1295,angle)
 export const rot=(x,z)=>[-((x-745)+(z-1295))*unit,(x-745-z+1295)*unit]
 let plant, brick2, panels, pots, leaf, stone
@@ -55,6 +56,107 @@ export function blocked(x,z,r=.3,y=0){
  const near=grid?grid.get(Math.floor(x/CELL)+','+Math.floor(z/CELL))||empty:{polygons,walls}
  return near.polygons.some(b=>y<b.h&&hit(b,x,z,r))||near.walls.some(b=>!b.open&&y<b.h&&Math.abs(x-b.x)<b.w+r&&Math.abs(z-b.z)<b.d+r)
 }
+// Detailed collision check separating immovable walls/buildings from smashable poles & trees
+export function wallHits(x,z,r=.3,y=0){
+ const near=grid?grid.get(Math.floor(x/CELL)+','+Math.floor(z/CELL))||empty:{polygons,walls}
+ const hitProps=[]
+ let solid=false
+ for(let i=0;i<near.polygons.length;i++){
+  const b=near.polygons[i]
+  if(y<b.h&&hit(b,x,z,r)){solid=true;break}
+ }
+ if(!solid){
+  for(let i=0;i<near.walls.length;i++){
+   const b=near.walls[i]
+   if(b.open||y>=b.h||Math.abs(x-b.x)>=b.w+r||Math.abs(z-b.z)>=b.d+r)continue
+   if(b.prop&&!b.prop.broken)hitProps.push(b.prop)
+   else solid=true
+  }
+ }
+ return {solid,props:hitProps}
+}
+const tmpAxis=new T.Vector3(),tmpFallQ=new T.Quaternion()
+const stumpMat=new T.MeshStandardMaterial({color:0x5a422b,roughness:.95})
+export function smashProp(prop,vx,vz){
+ if(!prop||prop.broken)return false
+ prop.broken=true;prop.wall.open=true
+ const spd=Math.hypot(vx,vz),nx=spd>.01?vx/spd:0,nz=spd>.01?vz/spd:1
+ if(prop.kind==='pole'){
+  if(prop.lampIdx>=0&&lampSpots[prop.lampIdx])lampSpots[prop.lampIdx][1]=-999
+  prop.group.visible=true
+  prop.px=prop.x;prop.py=0;prop.pz=prop.z
+  prop.vx=vx*1.06+(Math.random()-.5)*2.4;prop.vz=vz*1.06+(Math.random()-.5)*2.4
+  prop.vy=3.2+Math.min(5.2,spd*.16)
+  prop.ax=nz;prop.az=-nx;prop.angV=4.2+Math.min(6.4,spd*.22)
+  prop.life=0;prop.settled=false
+ }else{
+  flora.hideAt(prop.x,prop.z)
+  const stump=cyl(campus,stumpMat,prop.x,.26,prop.z,.24*Math.max(.85,prop.size),.52)
+  stump.castShadow=false
+  const g=flora.cloneTree(prop.treeKind||(prop.slim?'column':'broad0'),prop.size)||group(campus,prop.x,.48,prop.z)
+  if(!g.parent)campus.add(g)
+  g.position.set(prop.x,.42,prop.z)
+  prop.group=g;prop.px=prop.x;prop.py=.42;prop.pz=prop.z
+  prop.vx=vx*.55+(Math.random()-.5)*1.4;prop.vz=vz*.55+(Math.random()-.5)*1.4
+  prop.vy=2.2+Math.min(3.8,spd*.09)
+  prop.ax=nz;prop.az=-nx;prop.angV=2.6+Math.min(3.2,spd*.10)
+  prop.life=0;prop.settled=false
+ }
+ prop.tilted=0
+ debris.push(prop)
+ if(debris.length>40){
+  const old=debris.shift()
+  if(old.kind==='tree'&&old.group)campus.remove(old.group)
+ }
+ return true
+}
+export function updateDebris(dt){
+ if(!debris.length)return
+ for(let i=debris.length-1;i>=0;i--){
+  const p=debris[i]
+  if(p.settled)continue
+  p.life+=dt
+  p.vy-=18*dt
+  p.px+=p.vx*dt;p.py+=p.vy*dt;p.pz+=p.vz*dt
+  const floorY=p.kind==='pole'?.16:.38
+  if(p.py<=floorY){
+   p.py=floorY
+   if(p.vy<-1.8){p.vy*=-.28;p.vx*=.62;p.vz*=.62;p.angV*=.68}
+   else{p.vy=0;p.vx*=Math.exp(-6*dt);p.vz*=Math.exp(-6*dt)}
+  }
+  // Tip flat to ~90 deg along the impact axis so knocked poles/trees rest realistically on the road
+  const maxAng=Math.PI*.485
+  if(p.tilted<maxAng){
+   const step=Math.min(maxAng-p.tilted,p.angV*dt)
+   tmpAxis.set(p.ax,0,p.az).normalize()
+   tmpFallQ.setFromAxisAngle(tmpAxis,step)
+   p.group.quaternion.premultiply(tmpFallQ)
+   p.tilted+=step
+  }
+  p.group.position.set(p.px,p.py,p.pz)
+  if(p.py<=floorY+.01&&p.tilted>=maxAng-.02&&Math.hypot(p.vx,p.vz)<.12){
+   p.settled=true
+  }
+ }
+}
+// Fast 3-sample sightline occlusion test against tall campus buildings (h >= 9 m) via existing spatial grid.
+export function occluded(cx,cy,cz,tx,ty,tz){
+ if(!grid||cy>18||ty>18)return false
+ const dx=tx-cx,dz=tz-cz
+ if(dx*dx+dz*dz<324)return false
+ const topY=Math.max(cy,ty)+1.2
+ for(let s=1;s<=3;s++){
+  const f=s*.25,x=cx+dx*f,z=cz+dz*f
+  const cell=grid.get(Math.floor(x/CELL)+','+Math.floor(z/CELL))
+  if(!cell)continue
+  const list=cell.polygons
+  for(let i=0;i<list.length;i++){
+   const b=list[i]
+   if(b.h>=9&&topY<b.h&&hit(b,x,z,0))return true
+  }
+ }
+ return false
+}
 export function height(x,z){
  if(Math.abs(x-745)>65||Math.abs(z-1295)>65)return 0
  const [u,v]=rot(x,z),a=Math.abs(u),D=-v
@@ -86,25 +188,34 @@ function foliage(){
 }
 function tree(x,z,size=1){
  shade(fixed,x,.09,z,3*size,2.4*size)
- trees.push([x,z]);wall(x,z,.36,.36,5)
+ const treeKind='broad'+Math.floor(Math.abs(x*7.3+z*13.1))%3
+ trees.push([x,z]);const w=wall(x,z,.36,.36,5)
+ const p={kind:'tree',treeKind,x,z,size,slim:false,wall:w,broken:false}
+ w.prop=p;props.push(p)
  rand();rand()
- flora.add('broad'+Math.floor(Math.abs(x*7.3+z*13.1))%3,x,z,size)
+ flora.add(treeKind,x,z,size)
 }
 // Plantation trees are slim and upright
 function slim(x,z){
  const h=7+rand()*3
  for(let k=0;k<5;k++)rand()
  flora.add('column',x,z,h/8.4)
- trees.push([x,z]);wall(x,z,.3,.3,5)
+ trees.push([x,z]);const w=wall(x,z,.3,.3,5)
+ const p={kind:'tree',treeKind:'column',x,z,size:h/8.4,slim:true,wall:w,broken:false}
+ w.prop=p;props.push(p)
 }
 function pole(x,z,rot=0){
  floor(fixed,pool,x+.6*cos(rot),.095,z-.6*sin(rot),9,9).castShadow=false
- const g=group(fixed,x,0,z,rot)
+ const g=group(campus,x,0,z,rot)
  cyl(g,dark,0,2.8,0,.062,5.6);cyl(g,dark,0,.42,0,.13,.84)
  box(g,dark,.39,5.58,0,1.05,.09,.24)
  box(g,lamp,.6,5.52,0,.56,.04,.2)
+ batch(g,0,true)
+ const lampIdx=lampSpots.length
  lampSpots.push([x+.6*cos(rot),5.25,z-.6*sin(rot)])
- wall(x,z,.15,.15,5.6)
+ const w=wall(x,z,.15,.15,5.6)
+ const p={kind:'pole',x,z,rot,group:g,wall:w,lampIdx,broken:false}
+ w.prop=p;props.push(p)
 }
 function turnstile(x,z,p,r=0){
  const c=cos(r),s=sin(r),at=u=>[x+u*c,z-u*s],C=Math.abs(c),S=Math.abs(s)
@@ -899,24 +1010,145 @@ function parking(){
 }
 function features(){
  const prism=new T.CylinderGeometry(1,1,1,3),cone=new T.ConeGeometry(1,1,24)
- // plaza: rows of triangular planters, the robot and its banners
+ // plaza: rows of triangular planters, the Robo Park mech statue and its banners
  for(let row=0;row<4;row++)for(let i=0;i<12;i++){
   const x=559+i*19.6+(row%2)*5,z=1151+row*18
-  if(x>786||Math.hypot(x-647,z-1176)<13||Math.abs(x-626)<5&&row<3||Math.abs(x-668)<5&&row<3||onRoad(x,z,4))continue
+  if(x>786||Math.hypot(x-647,z-1176)<13||(Math.abs(x-647)<7&&z>1176&&z<1204)||Math.abs(x-626)<5&&row<3||Math.abs(x-668)<5&&row<3||onRoad(x,z,4))continue
   const turn=(i+row)%2?pi:0
   mesh(fixed,prism,0xbdb6a8,x,.2,z,3.4,.4,3.4).rotation.y=turn
   mesh(fixed,prism,0x5f7f38,x,.44,z,2.7,.16,2.7).rotation.y=turn
   wall(x,z,3.6,3.6,.55)
  }
- const robot=group(fixed,647,0,1176),yellow=0xe3b21c
- box(robot,0x8d8a83,0,.3,0,7,.6,5.4)
- for(let s of [-1,1]){
-  box(robot,dark,s*1.3,1.5,0,1.1,1.8,1.3);box(robot,yellow,s*1.3,2.9,0,1.3,1.4,1.5)
-  box(robot,yellow,s*2.9,5.2,0,.9,2.6,1);box(robot,dark,s*2.9,3.6,0,1.1,.7,1.2)
+ // Iconic LPU Robo Park mech statue: arched cockpit drum, ribbed pelvis, black fender knee shields,
+ // hip gantry truss, wide metallic yellow shins, and twin X-angled shoulder wing pods.
+ const robot=group(fixed,647,0,1176)
+ const paintLook=(hex,roughness=.32,metalness=.26)=>{const m=mat(hex,{roughness,metalness});m.userData.look='carpaint';return m}
+ const metalLook=(hex,roughness=.34,metalness=.52)=>{const m=mat(hex,{roughness,metalness});m.userData.look='metal';return m}
+ const yellowMat=paintLook(0xe8b720,.30,.22)
+ const yellowDeep=paintLook(0xc79413,.34,.24)
+ const armorDark=metalLook(0x1b1e23,.28,.58)
+ const visorDark=metalLook(0x13161b,.16,.72)
+ const wingSilver=paintLook(0xcfd5dc,.24,.56)
+ const hubAmber=paintLook(0xd6771c,.24,.55)
+ const trimOrange=paintLook(0xd46a1c,.30,.36)
+ const trussMat=metalLook(0x22252b,.42,.78)
+ // Base plinth and terracotta potted shrub border
+ box(robot,0x8f8c85,0,.26,0,9.8,.52,5.4)
+ box(robot,0x5c5b57,0,.55,0,9.2,.08,4.8)
+ const potSpots=[
+  ...Array.from({length:11},(_,k)=>[-4.5+k*.9,2.85]),
+  [-4.9,1.8],[-4.9,.7],[-4.9,-.4],[4.9,1.8],[4.9,.7],[4.9,-.4],
+ ]
+ potSpots.forEach(([px,pz],k)=>{
+  mesh(fixed,pots,0xab5432,647+px,.31,1176+pz,1.45,1.45,1.45)
+  cyl(fixed,0xcd8053,647+px,.62,1176+pz,.37,.08)
+  flora.add('shrub',647+px,1176+pz,.92+(k%3)*.12,.64,1.25)
+ })
+ // Articulated wide-stance towering mech legs (+3.2 m taller for real Robo Park proportions)
+ const lift=3.2
+ const fenderGeo=new T.CylinderGeometry(1.06,1.06,1.42,18)
+ const fenderStripe=new T.CylinderGeometry(1.078,1.078,.09,18)
+ for(const s of [-1,1]){
+  const leg=group(robot,s*2.72,0,0)
+  // Heavy armored foot
+  const foot=group(leg,s*.06,.56,.10,s*.14)
+  box(foot,armorDark,0,.17,.26,1.82,.34,2.82)
+  soft(foot,yellowMat,0,.50,.08,1.64,.60,2.18)
+  box(foot,yellowDeep,0,.32,1.12,1.48,.38,.82).rotation.x=.38
+  box(foot,armorDark,0,.44,.98,.52,.42,1.02).rotation.x=.30
+  for(const a of [-1,1])cyl(foot,armorDark,a*.84,.74,-.10,.36,.24).rotation.z=pi/2
+  // Much taller lower shin: yellow outer fairings framing a black center trough & yellow pinstripe
+  const shin=group(leg,0,1.26,-.08);shin.rotation.z=s*.025
+  box(shin,yellowMat,0,2.98,-.14,1.52,5.96,1.62)
+  for(const a of [-1,1]){
+   const cheek=box(shin,yellowMat,a*.60,3.02,.52,.40,5.68,.64);cheek.rotation.y=a*.22
+  }
+  box(shin,armorDark,0,3.06,.66,.96,5.42,.26)
+  box(shin,yellowMat,0,3.02,.81,.18,5.08,.07)
+  box(shin,armorDark,0,2.98,-.86,1.06,5.58,.42)
+  rod(shin,trussMat,[s*.50,.36,-1.04],[s*.50,5.88,-.72],.085)
+  rod(shin,trussMat,[-s*.50,.36,-1.04],[-s*.50,5.88,-.72],.085)
+  // Knee pivot joint & larger curved black wheel-fender thigh shield with amber stripe
+  cyl(leg,armorDark,0,4.28+lift,-.06,.62,1.62).rotation.z=pi/2
+  mesh(leg,fenderGeo,armorDark,0,4.82+lift,.42).rotation.z=pi/2
+  mesh(leg,fenderStripe,trimOrange,0,4.82+lift,.42).rotation.z=pi/2
+  box(leg,armorDark,0,4.68+lift,-.08,1.22,1.08,1.02)
+  // Angled yellow upper thigh reaching inward to hip truss
+  const thigh=box(leg,yellowMat,-s*.54,5.38+lift,-.06,1.26,1.86,1.32);thigh.rotation.z=s*.66
+  box(leg,yellowDeep,-s*1.00,5.88+lift,-.06,1.06,1.02,1.42)
+  cyl(leg,armorDark,-s*1.08,5.76+lift,-.06,.54,1.26).rotation.z=pi/2
  }
- box(robot,yellow,0,5.1,0,4.4,3,2.4);box(robot,dark,0,5.3,1.25,2.6,1.3,.1)
- box(robot,yellow,0,7.5,0,2,1.7,1.7);for(let s of [-1,1])ball(robot,0x3be0ff,s*.45,7.6,.88,.45)
- wall(647,1176,7,5.4,8)
+ const upper=group(robot,0,lift,0)
+ // Horizontal ribbed pelvis drum with 3 crisp black vertical racing stripes
+ const pelvisGeo=new T.CylinderGeometry(1.10,1.10,2.52,22)
+ const pelvisStripe=new T.CylinderGeometry(1.125,1.125,.14,22)
+ mesh(upper,pelvisGeo,yellowMat,0,5.78,-.04).rotation.z=pi/2
+ for(const x of [-.66,0,.66])mesh(upper,pelvisStripe,armorDark,x,5.78,-.04).rotation.z=pi/2
+ box(upper,armorDark,0,6.42,-.10,2.15,.52,1.48)
+ // Exposed black steel hip gantry truss spanning between both thighs
+ for(const y of [5.86,6.36]){
+  box(upper,trussMat,0,y,-.44,5.75,.09,.09)
+  box(upper,trussMat,0,y,-.08,5.75,.09,.09)
+ }
+ for(let i=0;i<=8;i++){
+  const x=-2.78+i*.695
+  box(upper,trussMat,x,6.11,-.44,.08,.56,.08)
+  box(upper,trussMat,x,6.11,-.08,.08,.56,.08)
+  rod(upper,trussMat,[x,6.11,-.44],[x,6.11,-.08],.04)
+  if(i<8){
+   const nx=x+.695
+   rod(upper,trussMat,[x,5.86,-.44],[nx,6.36,-.44],.038)
+   rod(upper,trussMat,[x,6.36,-.08],[nx,5.86,-.08],.038)
+  }
+ }
+ // Iconic rounded cylindrical cockpit torso + protruding visor snout & twin chin vents
+ const shellGeo=new T.CylinderGeometry(1.88,1.88,2.65,26)
+ mesh(upper,shellGeo,yellowMat,0,8.12,-.16).rotation.x=pi/2
+ mesh(upper,new T.TorusGeometry(1.90,.09,8,28),armorDark,0,8.12,1.16)
+ mesh(upper,new T.TorusGeometry(1.90,.08,8,28),armorDark,0,8.12,-1.48)
+ // Upper protective sun hood arch across the top front lip of the cockpit drum
+ mesh(upper,new T.TorusGeometry(1.94,.12,8,26,pi),yellowDeep,0,8.14,1.18)
+ mesh(upper,new T.TorusGeometry(2.04,.055,6,26,pi*.86),armorDark,0,8.14,1.22).rotation.z=pi*.07
+ // Tapered forward visor housing, recessed dark screen & twin chin vents
+ const snout=box(upper,yellowMat,0,8.14,1.50,1.96,1.74,1.34);snout.rotation.x=.08
+ box(upper,yellowDeep,0,9.02,1.46,1.82,.26,1.18).rotation.x=.14
+ box(upper,visorDark,0,8.24,2.18,1.36,1.24,.10).rotation.x=.08
+ for(const s of [-1,1]){
+  box(upper,armorDark,s*.72,8.24,2.18,.08,1.32,.14).rotation.x=.08
+  const cheek=box(upper,yellowDeep,s*1.26,7.94,1.20,.64,1.36,1.32);cheek.rotation.y=s*.28
+ }
+ const chin=box(upper,yellowDeep,0,7.06,1.16,2.24,.78,1.62);chin.rotation.x=-.20
+ for(const s of [-1,1])box(upper,armorDark,s*.44,7.08,1.86,.72,.46,.24).rotation.x=-.14
+ box(upper,yellowDeep,0,6.68,.32,1.85,.62,1.52)
+ // Twin swept X-angled shoulder wing/jet pods with brushed silver plates & amber hub caps
+ for(const s of [-1,1]){
+  rod(upper,trussMat,[s*1.72,8.65,-.32],[s*3.38,8.78,.05],.085)
+  rod(upper,trussMat,[s*1.82,7.92,.12],[s*3.38,8.60,.15],.08)
+  rod(upper,trussMat,[s*1.62,7.55,-.72],[s*3.52,8.25,-.28],.065)
+  rod(upper,trussMat,[s*1.58,9.28,-.22],[s*3.18,9.32,-.08],.06)
+  const wing=group(upper,s*3.58,8.68,.20)
+  // Primary swept outer wing fin with brushed-silver front armor plate
+  const mainFin=group(wing,s*1.28,.44,-.10);mainFin.rotation.z=s*.34
+  box(mainFin,yellowMat,0,0,0,3.05,.82,1.06)
+  box(mainFin,wingSilver,0,0,.55,2.76,.60,.08)
+  box(mainFin,armorDark,0,.35,.54,2.86,.08,.12)
+  box(mainFin,armorDark,0,-.35,.54,2.86,.08,.12)
+  // Secondary upper rear thruster fin
+  const rearFin=box(wing,yellowDeep,s*1.04,1.02,-.76,2.38,.56,.62);rearFin.rotation.z=s*.24
+  // Underside dark angled intake scoop
+  const scoop=box(wing,armorDark,s*.90,-.36,-.14,1.62,.62,1.24);scoop.rotation.z=s*.34
+  box(wing,yellowDeep,s*1.52,-.12,-.14,.18,.68,1.28).rotation.z=s*.34
+  // Signature front diagonal X-blade (black armor framed in yellow)
+  const blade=group(wing,0,-.06,.66);blade.rotation.z=s*.46
+  box(blade,yellowMat,0,0,0,.98,3.72,.34)
+  box(blade,armorDark,0,0,.18,.78,3.44,.06)
+  box(blade,wingSilver,0,1.26,.22,.56,.42,.04)
+  box(blade,wingSilver,0,-1.24,.22,.56,.42,.04)
+  // Circular metallic amber shoulder hub cap at the pivot
+  cyl(wing,armorDark,0,.14,.86,.38,.18).rotation.x=pi/2
+  ball(wing,hubAmber,0,.14,.94,.52,.52,.28)
+ }
+ wall(647,1176,10.0,6.2,16)
  for(const x of [626,668]){
   for(let k=0;k<11;k++)box(fixed,[0xc9433b,0x2f68a8,0xe0a52c,0x4f8c4a][(k+x)%4],x,.075,1166+k*2,3,.012,1.8)
  }

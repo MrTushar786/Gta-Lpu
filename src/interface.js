@@ -14,6 +14,6 @@ function channel(initial){
 }
 export const hudState=channel({hp:100,sound:true,xp:0})
 export const menu=channel(null)
-export const loading=channel({label:'Starting graphics…',retry:false})
+export const loading=channel({label:'Starting campus…',retry:false})
 export const controls={}
 export function fail(message){loading.set({label:message,retry:true})}

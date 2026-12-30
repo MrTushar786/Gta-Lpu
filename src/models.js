@@ -465,7 +465,7 @@ export function torqueAt(s,rpm){
  return .74+.32*Math.sin(clamp(norm,0,1)*pi*.5)
 }
 
-let paint,orange,rubber,crimson,pearl,midnight,busYellow,carbon
+let paint,orange,rubber,tireGloss,chromeRim,alloyDark,crimson,pearl,midnight,busYellow,carbon
 function finishes(){
  if(paint)return
  const speckle=(base,range,dots)=>{
@@ -476,46 +476,131 @@ function finishes(){
   t.colorSpace=T.NoColorSpace;return t
  }
  const gloss=speckle(120,160,1600)
- const coat=(color,metalness=.42,roughness=.32)=>new T.MeshPhysicalMaterial({color,metalness,roughness,roughnessMap:gloss,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:2.25})
- paint=finish(coat(0xf4f4ea,.36,.36),'carpaint',{local:true})
- orange=finish(coat(0xff6d0c,.38,.34),'carpaint',{local:true})
- crimson=finish(coat(0xc91c22,.56,.24),'carpaint',{local:true})
- pearl=finish(coat(0xeaecef,.30,.28),'carpaint',{local:true})
- midnight=finish(coat(0x162b4d,.62,.24),'carpaint',{local:true})
- busYellow=finish(coat(0xe6ad16,.24,.36),'carpaint',{local:true})
- carbon=new T.MeshStandardMaterial({color:0x1b1d22,roughness:.45,metalness:.55})
+ const coat=(color,metalness=.42,roughness=.32)=>new T.MeshPhysicalMaterial({color,metalness,roughness,roughnessMap:gloss,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:2.35})
+ paint=finish(coat(0xf4f4ea,.36,.30),'carpaint',{local:true})
+ orange=finish(coat(0xff6d0c,.38,.28),'carpaint',{local:true})
+ crimson=finish(coat(0xd01822,.58,.20),'carpaint',{local:true})
+ pearl=finish(coat(0xedeff2,.30,.24),'carpaint',{local:true})
+ midnight=finish(coat(0x162d52,.64,.20),'carpaint',{local:true})
+ busYellow=finish(coat(0xeab018,.26,.30),'carpaint',{local:true})
+ carbon=new T.MeshPhysicalMaterial({color:0x17191d,roughness:.28,metalness:.48,clearcoat:.9,clearcoatRoughness:.08,envMapIntensity:1.7})
  finish(metal,'metal',{local:true})
- rubber=new T.MeshStandardMaterial({color:0x141516,metalness:0,roughness:1,roughnessMap:speckle(235,40,900),envMapIntensity:.15})
+ rubber=new T.MeshStandardMaterial({color:0x121315,metalness:0,roughness:.92,roughnessMap:speckle(225,45,900),envMapIntensity:.22})
+ // Freshly dressed GTA-6 showroom tire sidewall sheen + machined chrome lip + gunmetal barrel
+ tireGloss=new T.MeshPhysicalMaterial({color:0x17191d,metalness:.14,roughness:.22,clearcoat:.88,clearcoatRoughness:.12,envMapIntensity:2.0})
+ chromeRim=new T.MeshStandardMaterial({color:0xe8edf2,metalness:.96,roughness:.07,envMapIntensity:2.6})
+ alloyDark=new T.MeshStandardMaterial({color:0x232830,metalness:.88,roughness:.22,side:T.DoubleSide,envMapIntensity:2.1})
+}
+
+// Extrude a sculpted side-profile silhouette in (sx=-worldZ, y) with REAL circular wheel-arch cutouts!
+// Because rotateY(pi/2) sends (sx,y,z) -> (z,y,-sx), positive sx is the vehicle nose (-Z).
+function sculptProfile(upperPts,baseHalf,wheelR,bottomY,rearZ,frontZ,width,bevel=.045,archExtra=.068){
+ const archR=wheelR+archExtra
+ const rearArch=-baseHalf,frontArch=baseHalf
+ const sh=new T.Shape()
+ sh.moveTo(-rearZ,bottomY)
+ // Bottom sill with clean semicircular rear & front wheel-arch cutouts
+ sh.lineTo(rearArch-archR,bottomY)
+ if(bottomY<wheelR)sh.lineTo(rearArch-archR,wheelR)
+ sh.absarc(rearArch,wheelR,archR,pi,0,true)
+ sh.lineTo(rearArch+archR,bottomY)
+ sh.lineTo(frontArch-archR,bottomY)
+ if(bottomY<wheelR)sh.lineTo(frontArch-archR,wheelR)
+ sh.absarc(frontArch,wheelR,archR,pi,0,true)
+ sh.lineTo(frontArch+archR,bottomY)
+ sh.lineTo(frontZ,bottomY)
+ // Upper body line going front-to-rear
+ for(const [sx,sy] of upperPts)sh.lineTo(sx,sy)
+ sh.closePath()
+ const depth=Math.max(.1,width-bevel*2)
+ const geo=new T.ExtrudeGeometry(sh,{depth,bevelEnabled:bevel>0,bevelThickness:bevel,bevelSize:bevel*.62,bevelSegments:3,curveSegments:18})
+ geo.translate(0,0,-depth/2)
+ geo.rotateY(pi/2)
+ geo.computeVertexNormals()
+ return geo
+}
+// Extrude a tapered glass canopy / greenhouse silhouette (nose on +sx -> -Z)
+function sculptCanopy(pts,width,bevel=.03){
+ const sh=new T.Shape()
+ pts.forEach(([sx,sy],i)=>i?sh.lineTo(sx,sy):sh.moveTo(sx,sy))
+ sh.closePath()
+ const depth=Math.max(.1,width-bevel*2)
+ const geo=new T.ExtrudeGeometry(sh,{depth,bevelEnabled:bevel>0,bevelThickness:bevel,bevelSize:bevel*.55,bevelSegments:2})
+ geo.translate(0,0,-depth/2)
+ geo.rotateY(pi/2)
+ geo.computeVertexNormals()
+ return geo
+}
+// Add dark inner wheel-well backing + crisp flared fender lip molding framing each open arch
+function addWheelWells(body,baseHalf,wheelR,bodyW,lipMat,archExtra=.068){
+ const archR=wheelR+archExtra
+ const backingGeo=new T.CylinderGeometry(archR-.01,archR-.01,bodyW*.74,20)
+ const lipGeo=new T.TorusGeometry(archR+.012,.034,8,24,pi)
+ for(const cz of [-baseHalf,baseHalf]){
+  const backing=new T.Mesh(backingGeo,rubber)
+  backing.position.set(0,wheelR,cz);backing.rotation.z=pi/2;backing.castShadow=false;body.add(backing)
+  for(const j of [-1,1]){
+   const lip=new T.Mesh(lipGeo,lipMat)
+   lip.position.set(j*(bodyW*.5+.008),wheelR,cz);lip.rotation.y=pi/2;body.add(lip)
+  }
+ }
 }
 
 export function vehicle(parent,name,x,z,angle){
  finishes()
  const root=group(parent,x,.055,z,angle),wheels=[],body=group(root),s=specs[name],bike=!s.track
  const {r,base,track}=s
- const lens=new T.MeshStandardMaterial({color:0xf4f1e4,emissive:0xfff0cc,emissiveIntensity:0,roughness:.08,metalness:.4})
- const tail=new T.MeshStandardMaterial({color:0x8e1410,emissive:0xff1c0c,emissiveIntensity:0,roughness:.12,metalness:.35})
- const rotorMat=new T.MeshStandardMaterial({color:0x52565c,metalness:.88,roughness:.28,emissive:0xff3c06,emissiveIntensity:0})
- const caliperMat=new T.MeshStandardMaterial({color:name==='Sports Car'?0xd9251e:0x2e343c,roughness:.45,metalness:.35})
- const win=new T.MeshPhysicalMaterial({color:0x122633,roughness:.03,metalness:.08,clearcoat:1,clearcoatRoughness:.02,envMapIntensity:1.9})
+ const lens=new T.MeshStandardMaterial({color:0xf8f6ef,emissive:0xfff4d6,emissiveIntensity:.85,roughness:.06,metalness:.35})
+ const tail=new T.MeshStandardMaterial({color:0xa8130e,emissive:0xff1c0c,emissiveIntensity:.75,roughness:.10,metalness:.35})
+ const rotorMat=new T.MeshStandardMaterial({color:0x60666e,metalness:.92,roughness:.24,emissive:0xff3c06,emissiveIntensity:0})
+ const caliperColor=name==='Sports Car'?0xe01c16:name==='Sedan'||name==='SUV'?0xd9961e:0x363d47
+ const caliperMat=new T.MeshStandardMaterial({color:caliperColor,roughness:.30,metalness:.48})
+ const win=new T.MeshPhysicalMaterial({color:0x0e202c,roughness:.025,metalness:.12,clearcoat:1,clearcoatRoughness:.015,envMapIntensity:2.35})
  shade(root,0,.024,0,bike?1.32:track*2,base*2.12)
  if(!bike)shade(root,0,.025,0,track*1.5,base*1.55)
- for(let i of [-1,1])for(let j of bike?[0]:[-1,1])shade(root,track*j/2,.026,base*i/2,bike?.34:r*1.7,r*2.3)
+ for(let i of [-1,1])for(let j of bike?[0]:[-1,1])shade(root,track*j/2,.026,base*i/2,bike?.34:r*1.85,r*2.4)
+ // Showroom-grade smooth glossy tires + concave multi-spoke machined alloy rims + visible brake hardware
+ const tireW=bike?.064:name==='Sports Car'?.27:name==='SUV'?.28:name==='Campus Bus'?.30:.24
+ const spokeCount=bike?12:name==='Sports Car'?10:name==='Sedan'?7:name==='SUV'?6:name==='Ambulance'?8:5
+ const rimMat=name==='Sports Car'?alloyDark:name==='Sedan'||name==='SUV'?chromeRim:metal
+ const accentMat=name==='Sports Car'?crimson:name==='Sedan'||name==='SUV'?orange:metal
  for(let i of [-1,1])for(let j of bike?[0]:[-1,1]){
   const pivot=group(root,track*j/2,r,base*i/2),wheel=group(pivot,0,0,0,pi/2)
-  const t=bike?.032:r*.28
-  ring(wheel,rubber,0,0,0,r-t,t)
-  ring(wheel,metal,0,0,0,r-1.86*t,t*.28)
-  cyl(wheel,metal,0,0,0,r*.20,t*2.4).rotation.x=pi/2
-  const spokes=bike?12:name==='Sports Car'?5:4
-  for(let k=0;k<spokes;k++)box(wheel,metal,0,0,0,bike?.008:.038,1.76*(r-t),bike?.008:t*1.6).rotation.z=k*pi/spokes
-  if(!bike){
-   // Drilled steel brake rotor (glows cherry-red under heavy braking) + fixed brake caliper on pivot
-   cyl(wheel,rotorMat,0,0,0,r*.51,t*1.38).rotation.x=pi/2
-   box(pivot,caliperMat,j*-.02,r*.08,i*-.24*r,t*.65,r*.26,r*.24).castShadow=false
-   for(let k=0;k<22;k++){
-    let a=k*pi/11
-    box(wheel,rubber,r*.969*sin(a),r*.969*cos(a),0,t*.48,t*.24,t*1.53).rotation.z=-a
+  if(bike){
+   const t=.032
+   mesh(wheel,new T.TorusGeometry(r-t,t,10,28),rubber,0,0,0)
+   mesh(wheel,new T.TorusGeometry(r-1.9*t,t*.28,8,28),chromeRim,0,0,0)
+   cyl(wheel,metal,0,0,0,r*.18,t*2.2).rotation.x=pi/2
+   for(let k=0;k<spokeCount;k++)box(wheel,chromeRim,0,0,0,.008,1.76*(r-t),.008).rotation.z=k*pi/spokeCount
+  }else{
+   // Smooth high-segment round rubber tire (ZERO spiky cog blocks!)
+   const tRad=r*.235,torR=r-tRad
+   const tireGeo=new T.TorusGeometry(torR,tRad,16,36)
+   const tire=mesh(wheel,tireGeo,rubber,0,0,0);tire.scale.z=tireW/(tRad*2)
+   // Glossy dressed sidewall ring on outer tire face catches crisp sunset sheen
+   const swGeo=new T.TorusGeometry(r*.79,r*.052,8,36)
+   const sw=mesh(wheel,swGeo,tireGloss,0,0,j*tireW*.43);sw.castShadow=false
+   // Bright machined chrome outer rim lip + recessed dark inner alloy barrel (behind spokes!)
+   const lipGeo=new T.TorusGeometry(r*.59,r*.034,10,36)
+   const lip=mesh(wheel,lipGeo,chromeRim,0,0,j*tireW*.44);lip.castShadow=false
+   const barrel=cyl(wheel,alloyDark,0,0,-j*tireW*.06,r*.57,tireW*.62);barrel.rotation.x=pi/2;barrel.castShadow=false
+   // Concave sculpted multi-spoke alloy blades clearly visible on the outer wheel face!
+   for(let k=0;k<spokeCount;k++){
+    const ang=k*(pi*2/spokeCount)
+    const spG=group(wheel,0,0,0);spG.rotation.z=ang
+    const spoke=box(spG,name==='Sports Car'?metal:chromeRim,0,r*.30,j*tireW*.37,name==='Sports Car'?.038:.054,r*.54,.034)
+    spoke.rotation.x=j*.14;spoke.castShadow=false
+    if(name==='Sports Car'||name==='Sedan'){
+     const face=box(spG,chromeRim,0,r*.30,j*tireW*.405,name==='Sports Car'?.020:.028,r*.52,.014)
+     face.rotation.x=j*.14;face.castShadow=false
+    }
    }
+   // Center hub cap + metallic brand accent ring
+   cyl(wheel,alloyDark,0,0,j*tireW*.38,r*.18,.08).rotation.x=pi/2
+   mesh(wheel,new T.TorusGeometry(r*.125,.018,8,20),accentMat,0,0,j*tireW*.435).castShadow=false
+   // Visible slotted steel brake rotor (glows cherry-red under hard braking) + fixed caliper
+   cyl(wheel,rotorMat,0,0,j*tireW*.20,r*.48,.055).rotation.x=pi/2
+   const cal=box(pivot,caliperMat,j*(tireW*.24),r*.06,i*-.28*r,.075,r*.28,r*.22);cal.castShadow=false
   }
   batch(wheel);wheels.push({wheel,pivot,front:i<0})
  }
@@ -561,116 +646,177 @@ export function vehicle(parent,name,x,z,angle){
   sign(body,'CAMPUS  •  01',0,.61,1.58,.78,.16)
   beamSpecs=[[-.57,.63,-1.72],[.57,.63,-1.72]]
  }else if(name==='Ambulance'){
-  soft(body,paint,0,.87,0,2.127,1.14,4.93)
-  soft(body,paint,0,1.92,.415,2.09,1.74,4.075)
-  soft(body,win,0,1.76,-1.64,2.01,1.03,.16).rotation.x=.27
-  soft(body,black,0,.441,0,2.212,.245,5.089)
-  soft(body,black,0,.863,-2.445,1.03,.451,.103)
-  for(let k=0;k<5;k++)box(body,metal,0,.71+k*.075,-2.5,.94,.018,.012)
-  soft(body,black,0,.5,-2.53,2.2,.2,.13);soft(body,black,0,.5,2.52,2.2,.2,.12)
+  // Sculpted van cab + beveled medical box with open wheel arches, red livery & strobe bar
+  const cabGeo=sculptProfile([[2.50,.56],[2.38,1.12],[2.06,1.34],[1.42,2.14],[-2.46,2.18],[-2.48,.46]],base/2,r,.38,2.48,2.50,2.12,.055,.07)
+  mesh(body,cabGeo,paint,0,0,0)
+  // Upper medical box bevel crown & recessed dark roof AC pod
+  soft(body,paint,0,2.20,.62,2.04,.64,3.62)
+  soft(body,pearl,0,2.58,.12,.92,.14,1.02)
+  addWheelWells(body,base/2,r,2.12,carbon,.07)
+  // Flush sloped front windshield matching the cab profile slope (+0.62 rad tilts top rearward!)
+  const wScreen=box(body,win,0,1.76,-1.74,1.88,.94,.08);wScreen.rotation.x=.64
+  soft(body,carbon,0,.40,-2.52,2.14,.18,.14);soft(body,carbon,0,.40,2.50,2.14,.18,.14)
+  soft(body,carbon,0,.84,-2.48,1.08,.44,.10)
+  for(let k=0;k<5;k++)box(body,chromeRim,0,.70+k*.07,-2.53,.96,.018,.014)
   for(let j of [-1,1]){
-   soft(body,lens,j*.743,.941,-2.445,.403,.262,.095)
-   soft(body,tail,j*.94,1.33,2.45,.13,.26,.08)
-   box(body,black,j*1.066,1.3,.02,.008,1.5,.014)
-   box(body,black,j*1.066,1.3,-1.5,.008,1.4,.014)
-   box(body,metal,j*1.07,1.2,-.18,.012,.03,.18)
-   for(const k of [-1.48,1.48]){const arch=ring(body,black,j*1.07,.42,k,.47,.045);arch.rotation.y=pi/2}
-   box(body,red,1.074*j,.965,0,.026,.236,4.54)
-   box(body,win,j*1.05,1.787,-.91,.02,.835,1.057)
-   soft(body,black,j*1.164,1.551,-1.4,.253,.24,.181)
-   box(body,red,j*1.057,1.939,.753,.04,.81,.238)
-   box(body,red,j*1.057,1.939,.753,.04,.238,.81)
-   sign(body,'AMBULANCE',j*1.07,1.346,.845,2.07,.34,null,'#bb2119',j*pi/2)
-   box(body,win,.488*j,1.927,2.467,.86,.72,.066)
-   box(body,red,.893*j,.939,2.465,.21,.607,.046)
+   box(body,lens,j*.76,.94,-2.49,.40,.22,.08)
+   box(body,tail,j*.94,1.32,2.48,.14,.40,.07)
+   box(body,carbon,j*1.072,1.34,.02,.010,1.64,.014)
+   box(body,metal,j*1.076,1.22,-.18,.014,.032,.18)
+   box(body,red,1.074*j,.98,0,.024,.24,4.72)
+   box(body,win,j*1.04,1.74,-1.18,.03,.66,1.06)
+   soft(body,carbon,j*1.16,1.56,-1.44,.24,.22,.16)
+   box(body,red,j*1.06,1.98,.75,.04,.78,.24)
+   box(body,red,j*1.06,1.98,.75,.04,.24,.78)
+   sign(body,'AMBULANCE',j*1.08,1.36,.84,2.08,.34,null,'#bb2119',j*pi/2)
+   box(body,win,.48*j,1.98,2.47,.84,.68,.06)
+   box(body,red,.88*j,.98,2.47,.22,.56,.05)
    const m=new T.MeshBasicMaterial({color:j===1?0xff2c1a:0x2087ff})
-   beacons.push(m);soft(body,m,.399*j,2.852,-.807,.735,.18,.343)
+   beacons.push(m);soft(body,m,.42*j,2.59,-.96,.72,.14,.28)
   }
-  sign(body,'AMBULANCE',0,1.342,2.487,1.67,.37,'#be2125')
-  sign(body,'LPU  108',0,.642,2.49,.631,.174,'#ffd447','#112134')
-  beamSpecs=[[-.74,.94,-2.5],[.74,.94,-2.5]]
+  sign(body,'AMBULANCE',0,1.36,2.49,1.68,.36,'#be2125')
+  sign(body,'LPU  108',0,.64,2.50,.64,.18,'#ffd447','#112134')
+  beamSpecs=[[-.76,.94,-2.54],[.76,.94,-2.54]]
  }else if(name==='Sports Car'){
-  // Sleek low-slung GTA-style Verto GT Coupe with carbon splitter, GT wing & full LED tailbar!
-  soft(body,carbon,0,.28,0,2.06,.16,4.58)
-  soft(body,crimson,0,.56,0,2.02,.52,4.48)
-  soft(body,crimson,0,.64,-1.48,1.92,.36,1.52)
-  // Low aerodynamic sloped windshield & fastback glass canopy
-  soft(body,win,0,.97,.22,1.64,.50,2.15)
-  soft(body,crimson,0,1.16,.18,1.56,.14,1.35)
-  // Racing stripes
-  box(body,pearl,0,.83,-1.28,.16,.02,1.88)
-  box(body,pearl,0,1.24,.18,.16,.02,1.32)
-  // Carbon rear GT wing
-  box(body,carbon,0,1.18,2.04,1.92,.06,.38).rotation.x=-.12
+  // GTA-6 showroom Verto GT Coupe: sculpted fastback profile with REAL open wheel arches,
+  // carbon splitter/skirts/diffuser, LED blades, continuous tailbar & concave 10-spoke alloys!
+  const gtBody=sculptProfile([[2.28,.40],[2.16,.66],[1.72,.78],[.88,.84],[-.66,.88],[-1.88,.84],[-2.26,.72],[-2.26,.34]],base/2,r,.24,2.26,2.28,2.04,.085,.065)
+  mesh(body,gtBody,crimson,0,0,0)
+  addWheelWells(body,base/2,r,2.04,carbon,.065)
+  // Sculpted fastback glass greenhouse + painted roof cap + twin racing stripes
+  const canopy=sculptCanopy([[.96,.80],[.28,1.24],[-.76,1.22],[-1.78,.84],[-1.52,.80]],1.60,.035)
+  mesh(body,canopy,win,0,0,0)
+  const roofCap=sculptCanopy([[.30,1.21],[-.76,1.20],[-.92,1.26],[.38,1.26]],1.46,.02)
+  mesh(body,roofCap,crimson,0,0,0)
+  // Painted A-pillars framing the sloped windshield cleanly
   for(const j of [-1,1]){
-   box(body,carbon,j*.62,.98,1.98,.07,.42,.18)
-   soft(body,lens,j*.68,.58,-2.22,.42,.12,.14)
-   soft(body,carbon,j*.52,.32,2.28,.16,.12,.14)
-   cyl(body,metal,j*.52,.32,2.36,.055,.12).rotation.x=pi/2
-   box(body,black,j*1.04,.48,0,.04,.16,2.1)
-   soft(body,crimson,j*1.06,.86,-.45,.22,.11,.14)
+   rod(body,crimson,[j*.76,.82,-.94],[j*.70,1.23,-.28],.038)
+   rod(body,crimson,[j*.74,.84,.96],[j*.68,1.22,.72],.042)
   }
-  // Signature continuous LED brake lightbar
-  soft(body,tail,0,.72,2.24,1.72,.085,.08)
-  // Front air intake splitter & grille
-  soft(body,carbon,0,.38,-2.25,1.22,.18,.12)
-  sign(body,'VERTO GT',0,.48,2.26,.58,.15,'#11151b','#ff9c2f')
-  beamSpecs=[[-.68,.58,-2.32],[.68,.58,-2.32]]
+  // Pearl GT racing stripe lying flush on the sloped hood section (-1.70..-0.90) & roof
+  box(body,pearl,0,.870,-1.30,.14,.016,.78).rotation.x=-.071
+  box(body,pearl,0,1.275,.22,.14,.018,1.16)
+  // Front nose intake recess so lower fascia reads sporty & sculpted
+  box(body,carbon,0,.43,-2.33,1.32,.18,.06)
+  // Gloss carbon front splitter, aggressive side skirts & rear finned diffuser
+  soft(body,carbon,0,.22,-2.22,1.98,.08,.36)
+  soft(body,carbon,0,.32,-2.27,1.42,.18,.12)
+  soft(body,carbon,0,.26,2.24,1.96,.18,.22)
+  for(const x of [-.32,-.10,.10,.32])box(body,carbon,x,.25,2.30,.028,.16,.18)
+  // Swan-neck carbon GT wing
+  const wing=box(body,carbon,0,1.24,2.04,1.94,.055,.36);wing.rotation.x=-.11
+  for(const j of [-1,1]){
+   box(body,carbon,j*.56,1.02,1.94,.045,.46,.16)
+   box(body,carbon,j*.96,1.25,2.04,.025,.18,.40)
+   box(body,carbon,j*1.03,.28,0,.09,.12,base-r*2.25)
+   // Sharp angular LED headlight blades & DRL signature
+   box(body,lens,j*.72,.64,-2.16,.44,.075,.20)
+   box(body,lens,j*.72,.58,-2.21,.34,.025,.08)
+   // Dual titanium exhaust tips
+   cyl(body,chromeRim,j*.56,.28,2.34,.062,.16).rotation.x=pi/2
+   cyl(body,carbon,j*.56,.28,2.38,.046,.10).rotation.x=pi/2
+   // Sculpted aero wing mirrors & recessed door handles
+   rod(body,carbon,[j*.98,.84,-.46],[j*1.12,.88,-.42],.024)
+   soft(body,crimson,j*1.14,.89,-.42,.20,.09,.14)
+   box(body,carbon,j*1.03,.73,.18,.02,.03,.18)
+  }
+  // Signature continuous glowing LED rear lightbar
+  soft(body,tail,0,.74,2.25,1.82,.072,.08)
+  sign(body,'VERTO GT',0,.48,2.28,.58,.14,'#11151b','#ff9c2f')
+  beamSpecs=[[-.72,.64,-2.32],[.72,.64,-2.32]]
  }else if(name==='SUV'){
-  // Rugged high-clearance off-road SUV with roof rack, bull bar & flared arches
-  soft(body,black,0,.44,0,2.22,.24,4.88)
-  soft(body,pearl,0,.92,0,2.14,.86,4.72)
-  soft(body,win,0,1.56,.26,1.98,.70,3.15)
-  soft(body,pearl,0,1.94,.34,1.96,.18,3.05)
-  // Matte roof rack rails
+  // Sculpted high-clearance GT-X Off-Roader with open wheel arches, black cladding & floating roof
+  const suvBody=sculptProfile([[2.44,.52],[2.38,1.06],[1.56,1.16],[-2.34,1.22],[-2.38,.48]],base/2,r,.40,2.38,2.44,2.14,.085,.075)
+  mesh(body,suvBody,pearl,0,0,0)
+  addWheelWells(body,base/2,r,2.14,carbon,.075)
+  // Floating dark-pillar glasshouse & pearl panoramic roof with crisp B/C pillars
+  const suvGlass=sculptCanopy([[1.36,1.12],[.86,1.92],[-2.14,1.92],[-2.26,1.20]],1.92,.035)
+  mesh(body,suvGlass,win,0,0,0)
+  soft(body,pearl,0,1.97,.56,1.90,.12,3.12)
   for(const j of [-1,1]){
-   box(body,black,j*.78,2.08,.34,.06,.08,2.4)
-   soft(body,lens,j*.74,.96,-2.36,.38,.20,.10)
-   soft(body,tail,j*.88,1.08,2.36,.20,.34,.09)
-   soft(body,black,j*1.12,.98,-.92,.22,.16,.16)
-   for(const k of [-1.44,1.44]){const arch=ring(body,black,j*1.08,.48,k,.50,.055);arch.rotation.y=pi/2}
+   box(body,carbon,j*.965,1.56,-.04,.025,.76,.09)
+   box(body,carbon,j*.965,1.56,1.04,.025,.76,.11)
   }
-  // Rugged bull bar & spare wheel on tailgate
-  soft(body,carbon,0,.76,-2.44,1.22,.48,.12)
-  for(let k=0;k<5;k++)box(body,metal,0,.72+k*.08,-2.39,1.0,.02,.02)
-  cyl(body,rubber,0,1.12,2.44,.42,.24).rotation.x=pi/2
-  cyl(body,metal,0,1.12,2.52,.22,.12).rotation.x=pi/2
-  sign(body,'PB 08 GT',0,.56,2.40,.58,.15,'#f7f3e3','#111a26')
-  beamSpecs=[[-.74,.96,-2.42],[.74,.96,-2.42]]
+  // Matte black roof rack rails, lower cladding, bull bar & tailgate spare tire
+  for(const j of [-1,1]){
+   box(body,carbon,j*.78,2.08,.56,.06,.07,2.45)
+   box(body,carbon,j*1.08,.48,0,.06,.20,base-r*2.2)
+   box(body,lens,j*.78,.96,-2.48,.42,.13,.10)
+   box(body,carbon,j*.76,.62,-2.49,.26,.11,.08)
+   box(body,lens,j*.76,.62,-2.52,.14,.065,.06)
+   box(body,tail,j*.90,1.08,2.42,.18,.38,.08)
+   rod(body,carbon,[j*1.04,1.06,-.88],[j*1.16,1.10,-.86],.026)
+   soft(body,carbon,j*1.18,1.11,-.86,.22,.14,.16)
+   box(body,carbon,j*1.08,.98,.18,.024,.04,.20)
+  }
+  soft(body,carbon,0,.80,-2.49,1.16,.40,.12)
+  soft(body,chromeRim,0,.44,-2.49,1.18,.08,.10)
+  for(let k=0;k<5;k++)box(body,chromeRim,0,.70+k*.07,-2.54,1.00,.020,.022)
+  cyl(body,rubber,0,1.16,2.46,.42,.24).rotation.x=pi/2
+  cyl(body,chromeRim,0,1.16,2.54,.22,.12).rotation.x=pi/2
+  sign(body,'PB 08 GT',0,.56,2.42,.58,.15,'#f7f3e3','#111a26')
+  beamSpecs=[[-.76,.98,-2.50],[.76,.98,-2.50]]
  }else if(name==='Sedan'){
-  // Executive midnight-blue metallic saloon with chrome trim
-  soft(body,black,0,.32,0,1.98,.16,4.72)
-  soft(body,midnight,0,.64,0,1.94,.58,4.62)
-  soft(body,win,0,1.12,.14,1.72,.52,2.32)
-  soft(body,midnight,0,1.38,.12,1.64,.14,1.68)
-  soft(body,metal,0,.58,-2.32,1.04,.24,.08)
-  for(let k=0;k<4;k++)box(body,black,0,.51+k*.05,-2.36,.96,.016,.02)
+  // Executive Apex saloon: sculpted 3-box profile, open wheel arches, chrome beltline & alloys
+  const sedBody=sculptProfile([[2.36,.44],[2.28,.76],[1.32,.88],[-1.68,.92],[-2.32,.82],[-2.34,.36]],base/2,r,.26,2.34,2.36,1.98,.08,.068)
+  mesh(body,sedBody,midnight,0,0,0)
+  addWheelWells(body,base/2,r,1.98,carbon,.068)
+  const sedGlass=sculptCanopy([[1.12,.86],[.54,1.38],[-.82,1.38],[-1.62,.90]],1.70,.03)
+  mesh(body,sedGlass,win,0,0,0)
+  const sedRoof=sculptCanopy([[.56,1.35],[-.84,1.35],[-.92,1.41],[.62,1.41]],1.56,.02)
+  mesh(body,sedRoof,midnight,0,0,0)
+  // Chrome grille, shark-fin antenna, beltline trim & dual chrome exhausts
+  soft(body,chromeRim,0,.58,-2.35,1.04,.24,.08)
+  for(let k=0;k<4;k++)box(body,carbon,0,.50+k*.052,-2.39,.96,.018,.02)
+  box(body,midnight,0,1.48,.76,.06,.12,.22)
   for(const j of [-1,1]){
-   soft(body,lens,j*.70,.66,-2.30,.38,.15,.12)
-   soft(body,tail,j*.74,.74,2.30,.36,.14,.10)
-   box(body,metal,j*.98,.72,0,.016,.03,2.8)
-   soft(body,midnight,j*1.04,.94,-.55,.20,.12,.14)
+   box(body,carbon,j*.855,1.12,.06,.024,.50,.08)
+   rod(body,midnight,[j*.82,.88,-1.04],[j*.74,1.38,-.52],.038)
+   rod(body,midnight,[j*.80,.90,.92],[j*.74,1.38,.78],.040)
+   box(body,lens,j*.72,.68,-2.34,.40,.13,.10)
+   box(body,tail,j*.76,.76,2.33,.40,.11,.09)
+   box(body,chromeRim,j*.99,.84,0,.018,.032,2.72)
+   box(body,carbon,j*.99,.72,.20,.02,.03,.18)
+   rod(body,midnight,[j*.98,.92,-.54],[j*1.08,.95,-.52],.024)
+   soft(body,midnight,j*1.10,.96,-.52,.20,.10,.14)
+   cyl(body,chromeRim,j*.56,.30,2.38,.052,.14).rotation.x=pi/2
   }
-  sign(body,'APEX',0,.48,2.32,.52,.14,'#e8e8e2','#162b4d')
-  beamSpecs=[[-.70,.66,-2.38],[.70,.66,-2.38]]
+  sign(body,'APEX',0,.48,2.35,.52,.14,'#e8e8e2','#162b4d')
+  beamSpecs=[[-.72,.68,-2.42],[.72,.68,-2.42]]
  }else{
-  // Iconic Yellow LPU University Express Bus
-  soft(body,black,0,.52,0,2.54,.28,9.6)
-  soft(body,busYellow,0,1.76,0,2.48,2.24,9.45)
-  soft(body,win,0,2.26,0,2.52,.92,8.85)
-  soft(body,pearl,0,2.94,0,2.44,.22,9.2)
+  // Iconic Yellow LPU University Express Bus with sculpted open wheel arches & curved windshield
+  const busBody=sculptProfile([[4.76,.58],[4.72,1.62],[4.66,2.92],[-4.72,2.94],[-4.76,.52]],base/2,r,.40,4.76,4.76,2.52,.07,.09)
+  mesh(body,busBody,busYellow,0,0,0)
+  addWheelWells(body,base/2,r,2.52,carbon,.09)
+  box(body,win,0,2.24,0,2.56,.92,8.85)
+  soft(body,pearl,0,3.00,0,2.40,.16,9.25)
   for(const j of [-1,1]){
-   soft(body,lens,j*.88,.94,-4.74,.44,.24,.10)
-   soft(body,tail,j*.96,1.12,4.74,.24,.36,.10)
-   box(body,black,j*1.25,1.25,0,.04,.16,9.2)
-   soft(body,black,j*1.38,2.15,-3.95,.22,.42,.22)
-   sign(body,'LPU EXPRESS',j*1.26,1.38,0,3.8,.48,null,'#192635',j*pi/2)
+   box(body,lens,j*.88,.94,-4.81,.44,.22,.10)
+   box(body,tail,j*.96,1.12,4.81,.24,.36,.10)
+   box(body,carbon,j*1.27,1.25,0,.04,.16,9.2)
+   soft(body,carbon,j*1.38,2.15,-3.95,.22,.42,.22)
+   sign(body,'LPU EXPRESS',j*1.28,1.38,0,3.8,.48,null,'#192635',j*pi/2)
   }
-  sign(body,'LOVELY PROFESSIONAL UNIV.',0,2.76,-4.74,2.0,.28,'#182534','#ffb33b',pi)
-  sign(body,'LPU BUS',0,.72,4.76,1.1,.28,'#182534','#ffb33b')
-  beamSpecs=[[-.88,.94,-4.8],[.88,.94,-4.8]]
+  sign(body,'LOVELY PROFESSIONAL UNIV.',0,2.76,-4.78,2.0,.28,'#182534','#ffb33b',pi)
+  sign(body,'LPU BUS',0,.72,4.79,1.1,.28,'#182534','#ffb33b')
+  beamSpecs=[[-.88,.94,-4.82],[.88,.94,-4.82]]
  }
  batch(body)
+ // Lightweight dynamic vehicle damage rig (hidden until crashed — zero draw cost when pristine!)
+ const dmgGroup=group(body);dmgGroup.visible=false
+ const dmgDent=new T.MeshStandardMaterial({color:0x141518,roughness:.92,metalness:.35})
+ const dmgCrack=new T.MeshBasicMaterial({color:0xdde6ee,transparent:true,opacity:.55})
+ let bumperHang=null,hoodDent=null,glassCrack=null
+ if(!bike){
+  const fZ=name==='Campus Bus'?-4.82:name==='Ambulance'?-2.52:name==='SUV'?-2.52:name==='Sedan'?-2.37:name==='Sports Car'?-2.30:-1.70
+  const bW=Math.max(1.2,track*1.04)
+  hoodDent=soft(dmgGroup,dmgDent,0,name==='Campus Bus'?1.4:name==='Ambulance'?1.2:name==='SUV'?1.12:.85,fZ+.78,bW*.58,.038,.52)
+  hoodDent.visible=false
+  bumperHang=soft(dmgGroup,dmgDent,0,.36,fZ-.03,bW*.88,.14,.11)
+  bumperHang.visible=false
+  glassCrack=box(dmgGroup,dmgCrack,0,name==='Campus Bus'?2.2:name==='Ambulance'?1.78:name==='SUV'?1.52:1.12,fZ+1.15,bW*.58,.035,.02)
+  glassCrack.rotation.z=.28;glassCrack.visible=false
+ }
  // Exhaust afterburn flame cones on performance/street cars (zero cost except during brief shift pop!)
  const flames=[],flameMat=new T.MeshBasicMaterial({color:0xff7b22,transparent:true,opacity:.92,blending:T.AdditiveBlending,depthWrite:false})
  if(name==='Sports Car'||name==='Sedan'||name==='SUV'){
@@ -689,16 +835,38 @@ export function vehicle(parent,name,x,z,angle){
  for(const b of beams)b.visible=false
  const heave={x:0,v:0},pitch={x:0,v:0},roll={x:0,v:0},hz=bike?3.2:name==='Sports Car'?2.5:name==='E-cart'?2.1:name==='Campus Bus'?1.4:1.8
  const spring=(q,target,dt,rate,damping,limit)=>{const w=rate*2*pi;q.v+=(w*w*(target-q.x)-2*damping*w*q.v)*dt;q.x=clamp(q.x+q.v*dt,-limit,limit)}
- let brakeHeat=0,burnT=0
- const lamps=(on,braking)=>{lens.emissiveIntensity=on?6.5:0;tail.emissiveIntensity=braking?8.5:on?2.2:0}
+ let brakeHeat=0,burnT=0,damage=0,dmgSide=0
+ const lamps=(on,braking)=>{
+  const flicker=damage>68?((Math.sin(performance.now()*.037)>.2)?0.25:0.85):damage>35?0.62:1
+  lens.emissiveIntensity=on?6.5*flicker:0
+  tail.emissiveIntensity=braking?8.5:on?2.2:0
+ }
+ const applyDamageVisual=()=>{
+  if(bike)return
+  dmgGroup.visible=damage>=16
+  const k=damage/100
+  body.scale.set(1-k*.012,1-k*.02,1-k*.075)
+  if(hoodDent){hoodDent.visible=damage>=16;hoodDent.rotation.set(.05+k*.08,dmgSide*.10,-dmgSide*.09*k)}
+  if(bumperHang){bumperHang.visible=damage>=34;bumperHang.rotation.set(.08*k,.05*dmgSide,-dmgSide*(.04+.07*k));bumperHang.position.y=.35-.03*k}
+  if(glassCrack){glassCrack.visible=damage>=58}
+ }
  return {name,x,z,angle,root,body,s,phys,wheels,beams,lamps,
+  get damage(){return damage},
+  setDamage(pct,side=0){
+   damage=clamp(pct,0,100)
+   if(side)dmgSide=Math.sign(side)
+   applyDamageVisual()
+  },
+  repair(){damage=0;dmgSide=0;body.scale.set(1,1,1);applyDamageVisual()},
   popExhaust(len=.085){burnT=Math.max(burnT,len)},
   syncPhys(st){
    // Map rigidbody CoM height to visual root height so tire bottoms rest flush on road y=0.055
    const baseLift=phys.restChassisY-.055
    root.position.set(st.x,Math.max(.03,st.y-baseLift),st.z)
    root.quaternion.copy(st.quat)
-   body.position.y=0;body.rotation.set(0,0,0)
+   const k=damage/100
+   body.position.y=-k*.03
+   body.rotation.set(k*.032,0,dmgSide*k*.038)
    for(let i=0;i<wheels.length&&i<st.wheels.length;i++){
     const wi=st.wheels[i],w=wheels[i]
     w.pivot.position.y=s.r-(wi.suspensionRestLength-wi.suspensionLength)*.35

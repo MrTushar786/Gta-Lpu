@@ -196,7 +196,7 @@ function shrub(){
 
 const SECTOR=94
 export function createFlora(parent){
- const planted=[],sectors=[],allMeshes=[]
+ const planted=[],sectors=[],allMeshes=[],lookup=new Map()
  let prototypes
  function make(){
   const bark=barkTextures(),wide=leafMaterial(broadLeaf()),small=leafMaterial(fineLeaf()),fronds=leafMaterial(frond())
@@ -237,6 +237,11 @@ export function createFlora(parent){
        matrix.compose(v3(t.x,t.y,t.z),turn.setFromAxisAngle(up,h*pi*2),v3(t.scale,t.scale*t.flat*(.92+h*.16),t.scale))
        mesh.setMatrixAt(n,matrix)
        if(leafy)mesh.setColorAt(n,tint.set(p.tint).multiply(shade.setRGB(.78+h*.36,.84+(h*7%1)*.24,.74+(h*3%1)*.22)))
+       if(kind!=='shrub'){
+        const k=Math.round(t.x*10)+','+Math.round(t.z*10)
+        let arr=lookup.get(k);if(!arr)lookup.set(k,arr=[])
+        arr.push([mesh,n])
+       }
       })
       mesh.castShadow=into===sector.near&&kind!=='shrub';mesh.receiveShadow=true;mesh.computeBoundingSphere();mesh.visible=false
       into.push(mesh);allMeshes.push(mesh);parent.add(mesh)
@@ -251,6 +256,25 @@ export function createFlora(parent){
     for(const m of s.near)m.visible=close&&shown
     for(const m of s.far)m.visible=!close&&shown
    }
+  },
+  hideAt(x,z){
+   const key=Math.round(x*10)+','+Math.round(z*10),list=lookup.get(key)
+   if(!list)return false
+   const zero=new T.Matrix4().makeScale(0,0,0)
+   for(const [m,n] of list){m.setMatrixAt(n,zero);m.instanceMatrix.needsUpdate=true}
+   lookup.delete(key)
+   return true
+  },
+  // Return an identical textured-bark + individual-leaf falling copy of a standing tree
+  cloneTree(kind,scale=1){
+   const p=prototypes?.[kind]||prototypes?.broad0
+   if(!p)return null
+   const g=new T.Group()
+   const gW=p.farWood||p.wood,gL=p.farLeaves||p.leaves
+   if(gW){const m=new T.Mesh(gW,p.bark);m.castShadow=false;g.add(m)}
+   if(gL){const m=new T.Mesh(gL,p.leaf);m.castShadow=false;g.add(m)}
+   g.scale.setScalar(scale)
+   return g
   },
   get meshes(){return allMeshes},
   get count(){return planted.length}

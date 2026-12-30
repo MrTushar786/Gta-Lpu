@@ -40,9 +40,10 @@ function sampleRoute(route,dist,offset){
 }
 
 export function createTraffic(parent){
- const blackMat=new T.MeshStandardMaterial({color:0x17181c,roughness:.88})
- const glassMat=new T.MeshPhysicalMaterial({color:0x142836,roughness:.04,metalness:.08,clearcoat:1,envMapIntensity:1.7})
- const rimMat=new T.MeshStandardMaterial({color:0xb5bfc4,metalness:.85,roughness:.22})
+ const blackMat=new T.MeshStandardMaterial({color:0x141619,roughness:.85})
+ const tireGloss=new T.MeshPhysicalMaterial({color:0x17191d,metalness:.14,roughness:.24,clearcoat:.85,envMapIntensity:1.9})
+ const glassMat=new T.MeshPhysicalMaterial({color:0x0f2230,roughness:.03,metalness:.10,clearcoat:1,envMapIntensity:2.2})
+ const rimMat=new T.MeshStandardMaterial({color:0xe2e7ee,metalness:.94,roughness:.10,envMapIntensity:2.4})
  const cars=[]
 
  ROUTES.forEach((cfg,idx)=>{
@@ -90,8 +91,13 @@ export function createTraffic(parent){
   const wheels=[]
   for(const i of [-1,1])for(const j of [-1,1]){
    const pivot=group(root,j*track*.5,r,i*base*.5),wheel=group(pivot)
-   cyl(wheel,blackMat,0,0,0,r,.24).rotation.z=pi/2
-   cyl(wheel,rimMat,j*.04,0,0,r*.56,.25).rotation.z=pi/2
+   const tire=new T.Mesh(new T.TorusGeometry(r*.78,r*.22,12,24),blackMat)
+   tire.rotation.y=pi/2;tire.scale.z=.22/(r*.44);wheel.add(tire)
+   const sw=new T.Mesh(new T.TorusGeometry(r*.76,r*.045,6,24),tireGloss)
+   sw.position.x=j*.095;sw.rotation.y=pi/2;wheel.add(sw)
+   const rim=new T.Mesh(new T.TorusGeometry(r*.56,r*.032,8,22),rimMat)
+   rim.position.x=j*.092;rim.rotation.y=pi/2;wheel.add(rim)
+   cyl(wheel,rimMat,j*.06,0,0,r*.52,.04).rotation.z=pi/2
    batch(wheel);wheels.push({pivot,wheel,front:i<0})
   }
 
@@ -104,7 +110,7 @@ export function createTraffic(parent){
   cars.push({
    root,wheels,lens,tail,route,dist:startDist,dir,
    offset:cfg.offset,cruise:cfg.speed,speed:cfg.speed,hitCd:0,
-   x:init.x,z:init.z,yaw:root.rotation.y,r:L*.52,kind:cfg.kind
+   x:init.x,z:init.z,kx:0,kz:0,kyaw:0,yaw:root.rotation.y,r:L*.52,kind:cfg.kind
   })
  })
 
@@ -113,7 +119,7 @@ export function createTraffic(parent){
 
  return {
   cars,
-  update(dt,px,pz,camX,camZ,cullDist,lampsOn,indoor,onHit){
+  update(dt,px,pz,camX,camY,camZ,cullDist,lampsOn,indoor,onHit,isOccluded,pvx=0,pvz=0){
    for(let i=0;i<cars.length;i++){
     const c=cars[i]
     if(c.hitCd>0)c.hitCd=Math.max(0,c.hitCd-dt)
@@ -145,19 +151,40 @@ export function createTraffic(parent){
     c.yaw+=turnDiff*Math.min(1,dt*6.5)
     c.x+=(p.x-c.x)*Math.min(1,dt*8)
     c.z+=(p.z-c.z)*Math.min(1,dt*8)
-
-    if(pDist<c.r+1.15&&c.hitCd<=0){
-     c.hitCd=1.0;c.speed=0;onHit?.(c)
+    // Decay physical knockback shove after player rams the traffic car
+    if(c.kx||c.kz||c.kyaw){
+     c.x+=c.kx*dt;c.z+=c.kz*dt;c.yaw+=c.kyaw*dt
+     const dec=Math.exp(-4.2*dt)
+     c.kx*=dec;c.kz*=dec;c.kyaw*=dec
+     if(Math.abs(c.kx)<.05&&Math.abs(c.kz)<.05)c.kx=c.kz=c.kyaw=0
     }
 
-    const vis=!indoor&&Math.hypot(c.x-camX,c.z-camZ)<cullDist
+    if(pDist<c.r+1.35&&c.hitCd<=0){
+     c.hitCd=.85;c.speed*=.15
+     const pSpd=Math.hypot(pvx,pvz)
+     if(pSpd>2.5){
+      const nx=-pdx/(pDist||1),nz=-pdz/(pDist||1)
+      const shove=Math.min(14,pSpd*.65)
+      c.kx=nx*shove+pvx*.32;c.kz=nz*shove+pvz*.32
+      c.kyaw=(Math.random()>.5?1:-1)*Math.min(2.4,pSpd*.09)
+     }
+     onHit?.(c,pSpd)
+    }
+
+    const camDist=Math.hypot(c.x-camX,c.z-camZ)
+    const vis=!indoor&&camDist<cullDist&&!(isOccluded&&isOccluded(camX,camY,camZ,c.x,1.4,c.z))
     c.root.visible=vis
     if(!vis)continue
     c.root.position.set(c.x,.055,c.z)
     c.root.rotation.y=c.yaw
+    // LOD: hide tiny wheel geometry & skip spin/steer math beyond 80 m
+    const showWheels=camDist<80
     for(let w=0;w<c.wheels.length;w++){
-     c.wheels[w].wheel.rotation.x-=c.speed*dt/.36
-     if(c.wheels[w].front)c.wheels[w].pivot.rotation.y=clamp(turnDiff*2,-.45,.45)
+     c.wheels[w].pivot.visible=showWheels
+     if(showWheels){
+      c.wheels[w].wheel.rotation.x-=c.speed*dt/.36
+      if(c.wheels[w].front)c.wheels[w].pivot.rotation.y=clamp(turnDiff*2,-.45,.45)
+     }
     }
     c.lens.color.copy(lampsOn?headCol:dimHead)
     if(lampsOn)c.lens.color.multiplyScalar(2.4)

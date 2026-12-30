@@ -155,14 +155,50 @@ export function createAudioEngine(){
    s.connect(f).connect(g).connect(master);s.start(now);s.stop(now+.24)
   },
 
-  // Realistic crunch thud when colliding with a building/wall
+  // Realistic crunch thud + metallic scrape when colliding with a building, car, or wall
   crash(intensity=.6){
    if(muted||!active||!ctx)return
    const now=ctx.currentTime,k=Math.min(1,Math.max(.2,intensity))
    const a=ctx.createOscillator(),g=ctx.createGain()
-   a.type='sawtooth';a.frequency.setValueAtTime(95,now);a.frequency.exponentialRampToValueAtTime(28,now+.22)
-   g.gain.setValueAtTime(.22*k,now);g.gain.exponentialRampToValueAtTime(.001,now+.24)
-   a.connect(g).connect(master);a.start();a.stop(now+.25)
+   a.type='sawtooth';a.frequency.setValueAtTime(105,now);a.frequency.exponentialRampToValueAtTime(26,now+.26)
+   g.gain.setValueAtTime(.28*k,now);g.gain.exponentialRampToValueAtTime(.001,now+.28)
+   a.connect(g).connect(master);a.start();a.stop(now+.29)
+   if(sharedNoise){
+    const s=ctx.createBufferSource();s.buffer=sharedNoise
+    const f=ctx.createBiquadFilter();f.type='bandpass';f.frequency.setValueAtTime(420,now);f.frequency.exponentialRampToValueAtTime(140,now+.22);f.Q.value=.9
+    const ng=ctx.createGain();ng.gain.setValueAtTime(.24*k,now);ng.gain.exponentialRampToValueAtTime(.001,now+.24)
+    s.connect(f).connect(ng).connect(master);s.start(now);s.stop(now+.26)
+   }
+  },
+
+  // Streetlight pole shear clang + ringing hollow steel bounce
+  poleSnap(intensity=.7){
+   if(muted||!active||!ctx)return
+   const now=ctx.currentTime,k=Math.min(1,Math.max(.25,intensity))
+   for(const [hz,len,vol] of [[280,.36,.16],[620,.28,.10],[124,.18,.22]]){
+    const a=ctx.createOscillator(),g=ctx.createGain()
+    a.type=hz<200?'triangle':'square'
+    a.frequency.setValueAtTime(hz,now);a.frequency.exponentialRampToValueAtTime(hz*.68,now+len)
+    g.gain.setValueAtTime(vol*k,now);g.gain.exponentialRampToValueAtTime(.001,now+len)
+    a.connect(g).connect(master);a.start();a.stop(now+len+.02)
+   }
+   this.crash(k*.65)
+  },
+
+  // Tree trunk splinter crack + heavy falling timber thud
+  treeSnap(intensity=.8){
+   if(muted||!active||!ctx)return
+   const now=ctx.currentTime,k=Math.min(1,Math.max(.3,intensity))
+   const a=ctx.createOscillator(),g=ctx.createGain()
+   a.type='triangle';a.frequency.setValueAtTime(118,now);a.frequency.exponentialRampToValueAtTime(32,now+.30)
+   g.gain.setValueAtTime(.30*k,now);g.gain.exponentialRampToValueAtTime(.001,now+.32)
+   a.connect(g).connect(master);a.start();a.stop(now+.34)
+   if(sharedNoise){
+    const s=ctx.createBufferSource();s.buffer=sharedNoise
+    const f=ctx.createBiquadFilter();f.type='bandpass';f.frequency.setValueAtTime(920,now);f.frequency.exponentialRampToValueAtTime(240,now+.22);f.Q.value=1.4
+    const ng=ctx.createGain();ng.gain.setValueAtTime(.28*k,now);ng.gain.exponentialRampToValueAtTime(.001,now+.25)
+    s.connect(f).connect(ng).connect(master);s.start(now);s.stop(now+.27)
+   }
   },
 
   // Per-frame continuous update for engine RPM, throttle load, screech, wind, gravel & siren

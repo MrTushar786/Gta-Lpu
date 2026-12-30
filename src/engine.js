@@ -22,14 +22,29 @@ function createRenderer(){
   {},
  ]
  let lastErr=''
+ // Probe WebGL2 support on a detached canvas so React's mounted <canvas id="view"> stays intact in Software 3D mode.
  for(const opts of attempts){
-  let canvas=$('view'),ctxErr=''
+  const probe=document.createElement('canvas')
+  let ctxErr=''
   const onErr=e=>{if(e?.statusMessage)ctxErr=e.statusMessage}
-  canvas.addEventListener('webglcontextcreationerror',onErr,{once:true})
+  probe.addEventListener('webglcontextcreationerror',onErr,{once:true})
+  let ok=false
+  try{
+   const testCtx=probe.getContext('webgl2',opts)
+   if(testCtx){
+    ok=true
+    try{testCtx.getExtension('WEBGL_lose_context')?.loseContext()}catch{}
+   }else if(ctxErr)lastErr=ctxErr
+  }catch(error){
+   lastErr=error?.message||ctxErr||String(error)
+  }finally{
+   probe.removeEventListener('webglcontextcreationerror',onErr)
+  }
+  if(!ok)continue
+  const canvas=$('view')
   try{
    const context=canvas.getContext('webgl2',opts)
    if(context){
-    canvas.removeEventListener('webglcontextcreationerror',onErr)
     const gl=new T.WebGLRenderer({canvas,context})
     gl.shadowMap.enabled=true
     gl.shadowMap.type=T.PCFShadowMap
@@ -44,16 +59,10 @@ function createRenderer(){
     window.__gpuInfo={name:gpuName,fallback:''}
     return gl
    }
-   if(ctxErr)lastErr=ctxErr
   }catch(error){
-   lastErr=error?.message||ctxErr||String(error)
+   lastErr=error?.message||String(error)
    console.warn('WebGL2 init attempt failed',opts,error)
-  }finally{
-   canvas.removeEventListener('webglcontextcreationerror',onErr)
   }
-  // A failed or null WebGL2 probe can leave the canvas bound; start fresh for the next attempt.
-  const fresh=canvas.cloneNode(false)
-  canvas.replaceWith(fresh)
  }
  const detail=lastErr?` (${lastErr.slice(0,90)})`:''
  gpuFallback='Software 3D active. For GPU graphics, enable graphics acceleration and relaunch the browser.'
@@ -269,10 +278,12 @@ export function mergeWorld(g,sector=140){
    for(const name of Object.keys(geo.attributes)){
     if(name!=='position'&&name!=='normal'&&name!=='uv')geo.deleteAttribute(name)
    }
+   // Quantized normalized Uint16 vertex colors cut GPU color buffer VRAM & bandwidth by 50% (6 vs 12 bytes/vert)
    col.copy(o.material.color)
-   const colors=new Float32Array(count*3)
-   for(let i=0;i<count;i++){const j=i*3;colors[j]=col.r;colors[j+1]=col.g;colors[j+2]=col.b}
-   geo.setAttribute('color',new T.BufferAttribute(colors,3))
+   const cr=Math.round(clamp(col.r,0,1)*65535),cg=Math.round(clamp(col.g,0,1)*65535),cb=Math.round(clamp(col.b,0,1)*65535)
+   const colors=new Uint16Array(count*3)
+   for(let i=0;i<count;i++){const j=i*3;colors[j]=cr;colors[j+1]=cg;colors[j+2]=cb}
+   geo.setAttribute('color',new T.BufferAttribute(colors,3,true))
    geos.push(geo)
   }
   const merged=geos.length===1?geos[0]:mergeGeometries(geos,false)

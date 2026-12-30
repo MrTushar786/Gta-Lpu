@@ -15,6 +15,7 @@
   "scripts": {
     "dev": "node build.mjs --serve",
     "build": "node build.mjs",
+    "build:standalone": "node build.mjs --standalone",
     "test": "node check.mjs",
     "test:ui": "npm run build && node smoke.mjs",
     "review": "node test.mjs more"

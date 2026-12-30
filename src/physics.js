@@ -5,17 +5,17 @@
 import * as CANNON from 'cannon-es'
 import {T,clamp} from './engine'
 
-// Tuned from real cannon-es RaycastVehicle suspension & Pacejka-inspired grip guidelines:
+// Tuned from real cannon-es RaycastVehicle suspension & neutral-to-understeer Pacejka grip:
+// - rearGrip (grip) >= frontGrip eliminates violent high-speed snap-oversteer spin-outs
 // - dampingRelaxation > dampingCompression prevents post-bump oscillation
-// - rollInfluence 0.03-0.08 gives authentic corner lean without flipping
 // - isolated world per vehicle ensures parked cars never jitter or collide at spawn
 const PHYS_PROFILES={
- 'E-cart':     {mass:640,  chH:.48, rest:.24, stiff:32, dampC:4.0, dampR:4.8, grip:3.4, frontGrip:4.6, driftGrip:1.05, roll:.11, arb:1400, drive:'RWD', downforce:.0004},
- 'Ambulance':  {mass:2600, chH:.86, rest:.32, stiff:36, dampC:4.6, dampR:5.6, grip:3.3, frontGrip:4.4, driftGrip:1.10, roll:.14, arb:3800, drive:'RWD', downforce:.0005},
- 'Sports Car': {mass:1380, chH:.44, rest:.24, stiff:48, dampC:5.8, dampR:6.8, grip:4.4, frontGrip:6.2, driftGrip:1.25, roll:.08, arb:3400, drive:'AWD', downforce:.0026},
- 'SUV':        {mass:2100, chH:.74, rest:.36, stiff:26, dampC:3.6, dampR:4.4, grip:3.3, frontGrip:4.5, driftGrip:1.10, roll:.16, arb:2900, drive:'AWD', downforce:.0005},
- 'Sedan':      {mass:1540, chH:.48, rest:.28, stiff:34, dampC:4.4, dampR:5.2, grip:3.8, frontGrip:5.2, driftGrip:1.15, roll:.12, arb:2500, drive:'RWD', downforce:.0014},
- 'Campus Bus': {mass:6800, chH:1.10,rest:.34, stiff:38, dampC:5.2, dampR:6.4, grip:3.0, frontGrip:4.0, driftGrip:1.15, roll:.10, arb:7200, drive:'RWD', downforce:.0003},
+ 'E-cart':     {mass:640,  chH:.48, rest:.24, stiff:32, dampC:4.2, dampR:5.2, grip:4.2, frontGrip:3.9, driftGrip:1.05, roll:.10, arb:1600, drive:'RWD', downforce:.0005, maxLat:10.6},
+ 'Ambulance':  {mass:2600, chH:.86, rest:.32, stiff:38, dampC:4.8, dampR:5.9, grip:4.1, frontGrip:3.7, driftGrip:1.12, roll:.11, arb:4200, drive:'RWD', downforce:.0008, maxLat:11.8},
+ 'Sports Car': {mass:1380, chH:.44, rest:.24, stiff:50, dampC:6.0, dampR:7.2, grip:5.5, frontGrip:5.3, driftGrip:1.32, roll:.06, arb:3800, drive:'AWD', downforce:.0038, maxLat:17.5},
+ 'SUV':        {mass:2100, chH:.74, rest:.36, stiff:28, dampC:3.8, dampR:4.8, grip:4.3, frontGrip:3.9, driftGrip:1.15, roll:.12, arb:3300, drive:'AWD', downforce:.0010, maxLat:12.6},
+ 'Sedan':      {mass:1540, chH:.48, rest:.28, stiff:36, dampC:4.6, dampR:5.6, grip:4.9, frontGrip:4.5, driftGrip:1.22, roll:.09, arb:2900, drive:'RWD', downforce:.0020, maxLat:14.5},
+ 'Campus Bus': {mass:6800, chH:1.10,rest:.34, stiff:40, dampC:5.4, dampR:6.8, grip:3.8, frontGrip:3.4, driftGrip:1.18, roll:.08, arb:7800, drive:'RWD', downforce:.0005, maxLat:9.2},
 }
 
 const groundMat=new CANNON.Material('ground')
@@ -41,7 +41,7 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
  const eqSuspLen=Math.max(.08,p.rest-eqSag)
  const restChassisY=.055+spec.r+eqSuspLen-connLocalY
 
- const chassisBody=new CANNON.Body({mass:p.mass,linearDamping:.03,angularDamping:.36})
+ const chassisBody=new CANNON.Body({mass:p.mass,linearDamping:.03,angularDamping:.85})
  // Raise chassis box above ground clearance so hard brake dives never scrape/bounce off groundBody
  const chassisShape=new CANNON.Box(new CANNON.Vec3(halfW*.88,p.chH*.40,halfL*.98))
  chassisBody.addShape(chassisShape,new CANNON.Vec3(0,p.chH*.42,0))
@@ -107,11 +107,23 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
    world.step(1/120)
    for(let i=0;i<4;i++)vehicle.updateWheelTransform(i)
   },
-  stopAt(ox,oz,bounce=.18){
+  stopAt(ox,oz,bounce=.18,yawKick=0){
    chassisBody.position.x=ox;chassisBody.position.z=oz
    chassisBody.velocity.x*=-bounce
    chassisBody.velocity.z*=-bounce
-   chassisBody.angularVelocity.y*=-.25
+   chassisBody.angularVelocity.y=chassisBody.angularVelocity.y*-.25+yawKick
+  },
+  dampSpeed(keep=.8,yawKick=0){
+   chassisBody.velocity.x*=keep
+   chassisBody.velocity.z*=keep
+   chassisBody.angularVelocity.y+=yawKick
+  },
+  jolt(ix,iz,iy=0,pitchKick=0,rollKick=0){
+   chassisBody.velocity.x+=ix
+   chassisBody.velocity.z+=iz
+   chassisBody.velocity.y+=iy
+   chassisBody.angularVelocity.x+=pitchKick
+   chassisBody.angularVelocity.z+=rollKick
   },
   getState(){
    tmpQuat.set(chassisBody.quaternion.x,chassisBody.quaternion.y,chassisBody.quaternion.z,chassisBody.quaternion.w)
@@ -139,27 +151,32 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
    const frontShare=p.drive==='AWD'?.36:0
    const rearShare=1-frontShare
 
-   // True Ackermann steering geometry: inside front wheel turns sharper than outside wheel
+   // True Ackermann steering geometry: inside front wheel turns sharper than outside wheel.
+   // When steer > 0 (turning LEFT with 'A'), FL (index 0) is inside; when steer < 0 ('D'), FR is inside.
    let steerL=steer,steerR=steer
    if(Math.abs(steer)>.005){
     const turnR=spec.base/Math.tan(Math.abs(steer))
     const inner=Math.atan(spec.base/Math.max(.5,turnR-halfW))
     const outer=Math.atan(spec.base/(turnR+halfW))
-    if(steer>0){steerL=outer;steerR=inner}else{steerL=-inner;steerR=-outer}
+    if(steer>0){steerL=inner;steerR=outer}else{steerL=-outer;steerR=-inner}
    }
 
-   // Staggered front/rear traction: stronger front turn-in bite eliminates boat-like understeer;
-   // handbrake/drift softens rear grip smoothly for controllable slides.
+   // Natural high-speed cornering power-slide: sharp turns above ~38 km/h progressively relax rear grip
+   // so the tail steps out slightly (controlled GTA-style drift without Shift!), while Shift unlocks wide slides.
+   const spdHint=Math.hypot(chassisBody.velocity.x,chassisBody.velocity.z)
+   const natDrift=(!drift&&turning&&spdHint>10.5)?clamp((spdHint-10.5)/22,0,1)*clamp(Math.abs(steer)/.14,0,1):0
    for(let i=0;i<4;i++){
     const isFront=i<2
     vehicle.setSteeringValue(i===0?steerL:i===1?steerR:0,i)
-    const mu=isFront?p.frontGrip*surfaceGrip:(drift?p.driftGrip:p.grip)*surfaceGrip
+    const mu=isFront
+     ?(drift?p.frontGrip*1.20:p.frontGrip*(1+natDrift*.18))*surfaceGrip
+     :(drift?p.driftGrip*.88:p.grip*(1-natDrift*.52))*surfaceGrip
     wheels[i].frictionSlip=mu
     const f=isFront?totalForce*frontShare*.5:totalForce*rearShare*.5
     vehicle.applyEngineForce(f,i)
     // IMPORTANT: cannon-es wheel.brake is IMPULSE (N*s per 120Hz substep), NOT force (N)!
-    // Multiply by fixed substep (1/120) so brakeRate equals true m/s^2 deceleration.
-    const bBias=isFront?.31:(drift?.40:.19)
+    // 66% front / 34% rear bias keeps hard high-speed braking straight without rear lockup spin.
+    const bBias=isFront?.33:(drift?.40:.17)
     const bForce=brake?p.mass*brakeRate*bBias*(1/120):0
     vehicle.setBrake(bForce,i)
    }
@@ -192,9 +209,32 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     chassisBody.angularVelocity.z+=(Math.random()-.5)*bump*.08
    }
 
-   // Straight-line caster stability: when steering wheel is released, damp residual yaw spin cleanly
-   if(!turning&&!drift&&vNorm>2){
-    chassisBody.angularVelocity.y*=Math.exp(-5.0*dt)
+   // Balanced stability control: sharp crisp turn-in & natural slight tail-out drift while turning,
+   // fast self-centering & straight-line grip recovery when releasing A/D (zero 360 spin-outs).
+   if(vNorm>1.8){
+    if(!drift){
+     tmpFwd.set(0,0,-1);chassisBody.quaternion.vmult(tmpFwd,tmpFwd)
+     tmpRight.set(1,0,0);chassisBody.quaternion.vmult(tmpRight,tmpRight)
+     const fSpd=chassisBody.velocity.dot(tmpFwd)
+     const lSpd=chassisBody.velocity.dot(tmpRight)
+     const maxYaw=Math.max(.55,(p.maxLat*surfaceGrip)/Math.max(4.5,Math.abs(fSpd)))*(turning?1.42:1.0)
+     if(Math.abs(chassisBody.angularVelocity.y)>maxYaw){
+      chassisBody.angularVelocity.y=Math.sign(chassisBody.angularVelocity.y)*maxYaw
+     }
+     chassisBody.angularVelocity.y*=Math.exp((turning?-1.1:-9.2)*dt)
+     const slipAng=Math.atan2(lSpd,Math.max(2.5,Math.abs(fSpd)))
+     const slipLimit=turning?.36:.11
+     if(Math.abs(slipAng)>slipLimit&&Math.abs(fSpd)>3.5){
+      const kill=lSpd*(1-Math.exp((turning?-1.4:-6.8)*surfaceGrip*dt))
+      chassisBody.velocity.x-=tmpRight.x*kill
+      chassisBody.velocity.z-=tmpRight.z*kill
+     }
+    }else{
+     const driftMaxYaw=1.75
+     if(Math.abs(chassisBody.angularVelocity.y)>driftMaxYaw){
+      chassisBody.angularVelocity.y=Math.sign(chassisBody.angularVelocity.y)*driftMaxYaw
+     }
+    }
    }
 
    // Fixed 120 Hz physics substepping (consistent across 30 / 60 / 120 / 144 FPS!)
@@ -221,7 +261,7 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
    // Clamp extreme roll/pitch & lock static brake rotor at standstill
    tmpQuat.set(chassisBody.quaternion.x,chassisBody.quaternion.y,chassisBody.quaternion.z,chassisBody.quaternion.w)
    tmpEuler.setFromQuaternion(tmpQuat,'YXZ')
-   const maxTilt=.11
+   const maxTilt=.13
    if(Math.abs(tmpEuler.x)>maxTilt||Math.abs(tmpEuler.z)>maxTilt){
     tmpEuler.x=clamp(tmpEuler.x,-maxTilt,maxTilt)
     tmpEuler.z=clamp(tmpEuler.z,-maxTilt,maxTilt)
