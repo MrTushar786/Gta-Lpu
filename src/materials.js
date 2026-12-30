@@ -105,14 +105,14 @@ export function finish(material,kind,{local=false}={}){
  material.onBeforeCompile=shader=>{
   const vec=(...v)=>({value:new T.Vector4(...v)})
   Object.assign(shader.uniforms,{
-   surfNoise:{value:field},surfSlope:{value:slopes},surfOn:surfaceState.on,
+   surfNoise:{value:field},surfSlope:{value:slopes},surfOn:surfaceState.on,sNight:surfaceState.night,
    reflectMap:surfaceState.reflectMap,reflectMatrix:surfaceState.reflectMatrix,mirrorOn:surfaceState.mirrorOn,
    sA:vec(k.scale,k.vary,k.mix,k.bump),sB:vec(k.rough,k.streak||0,k.base||0,k.wet||0),sC:vec(k.tar||0,k.cracks||0,k.rust||0,k.sheen||0),
    sBrick:vec(...(k.brick||[0,0,0]),k.joint||0),sGrain:{value:k.grain||0},
    sRamp:{value:new T.Color(k.ramp)},sGlow:{value:new T.Color(k.glow||0)},sDust:{value:new T.Color(0x886443)},
   })
   shader.vertexShader='uniform mat4 reflectMatrix;\n'+VARYING+shader.vertexShader.replace('#include <project_vertex>',vertex(local))
-  shader.fragmentShader=VARYING+'uniform sampler2D surfNoise,surfSlope,reflectMap;uniform float mirrorOn;uniform vec4 sA,sB,sC,sBrick;uniform vec3 sRamp,sGlow,sDust;uniform float surfOn,sGrain;\n'+shader.fragmentShader
+  shader.fragmentShader=VARYING+'uniform sampler2D surfNoise,surfSlope,reflectMap;uniform float mirrorOn,sNight;uniform vec4 sA,sB,sC,sBrick;uniform vec3 sRamp,sGlow,sDust;uniform float surfOn,sGrain;\n'+shader.fragmentShader
    .replace('#include <map_fragment>',`#include <map_fragment>
     float sRough=0.,sMetal=0.,sWet=0.;vec2 sSlope=vec2(0.);
     ${AXES}
@@ -136,29 +136,42 @@ export function finish(material,kind,{local=false}={}){
       sSlope+=(step(1.-lip,f)-step(f,lip))*near*.95;
       sRough+=mortar*.14;
      }
-     float streak=sB.y>0.?smoothstep(.52,.76,texture2D(surfNoise,vec2(uvS.x/2.2,uvS.y/30.)).r)*(1.-level):0.;
-     diffuseColor.rgb*=1.-streak*sB.y*.38*(.35+mid.g);
-     float low=(1.-smoothstep(.02,1.25,vSurfH+(mid.r-.5)*1.6))*(1.-level)*sB.z;
-     diffuseColor.rgb=mix(diffuseColor.rgb,sDust,low*.58);
-     sRough+=((mid.g+grit.r)*.5-.5)*sB.x*2.2+low*.16;
-     if(sC.x>0.&&level>.5){
-      float tar=smoothstep(.61,.665,broad.g+(grit.r-.5)*.14)*sC.x;
-      diffuseColor.rgb*=1.-tar*.44;sRough-=tar*.34;
+     float streak=0.;
+     if(level<.5){
+      if(sB.y>0.){
+       streak=smoothstep(.52,.76,texture2D(surfNoise,vec2(uvS.x/2.2,uvS.y/30.)).r);
+       diffuseColor.rgb*=1.-streak*sB.y*.38*(.35+mid.g);
+      }
+      if(sB.z>0.){
+       float low=(1.-smoothstep(.02,1.25,vSurfH+(mid.r-.5)*1.6))*sB.z;
+       diffuseColor.rgb=mix(diffuseColor.rgb,sDust,low*.58);
+       sRough+=low*.16;
+      }
+     }else{
+      if(sC.x>0.){
+       float tar=smoothstep(.61,.665,broad.g+(grit.r-.5)*.14)*sC.x;
+       diffuseColor.rgb*=1.-tar*.44;sRough-=tar*.34;
+      }
+      if(sC.y>0.){
+       float crack=(1.-smoothstep(.014,.072,texture2D(surfNoise,q/4.7+.5).a))*smoothstep(.52,.68,broad.r)*sC.y;
+       diffuseColor.rgb*=1.-crack*.58;sRough+=crack*.12;
+      }
+      if(sB.w>0.){
+       // Expressive post-rain damp & wet streaks reusing broad+mid octaves (zero extra texture fetch)
+       sWet=smoothstep(.54,.64,broad.r*.58+mid.b*.42+(grit.b-.5)*.08)*sB.w;
+       diffuseColor.rgb*=1.-sWet*.46;
+      }
      }
-     if(sC.y>0.&&level>.5){
-      float crack=(1.-smoothstep(.014,.072,texture2D(surfNoise,q/4.7+.5).a))*smoothstep(.52,.68,broad.r)*sC.y;
-      diffuseColor.rgb*=1.-crack*.58;sRough+=crack*.12;
-     }
+     sRough+=((mid.g+grit.r)*.5-.5)*sB.x*2.2;
      if(sC.z>0.){
       float rust=smoothstep(.63,.74,mid.r+(grit.b-.5)*.55)*sC.z;
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.075,.025)*(.6+grit.g),rust);sRough+=rust*.42;sMetal=rust*.82;
      }
-     if(sB.w>0.&&level>.5){
-      // Expressive post-rain damp & wet streaks reusing broad+mid octaves (zero extra texture fetch)
-      sWet=smoothstep(.54,.64,broad.r*.58+mid.b*.42+(grit.b-.5)*.08)*sB.w;
-      diffuseColor.rgb*=1.-sWet*.46;
+     // Distance-fade high-frequency normal perturbation past ~44m to avoid 4K moire & save 2 texture fetches
+     if(sA.w>0.&&dot(vViewPosition,vViewPosition)<2025.){
+      float sFade=1.-smoothstep(22.,44.,length(vViewPosition));
+      sSlope+=((texture2D(surfSlope,q/(sA.x*1.85)).rg*2.-1.)+(texture2D(surfSlope,q/(sA.x*7.6)).ba*2.-1.)*.85)*sFade;
      }
-     if(sA.w>0.)sSlope+=(texture2D(surfSlope,q/(sA.x*1.85)).rg*2.-1.)+(texture2D(surfSlope,q/(sA.x*7.6)).ba*2.-1.)*.85;
     }`)
    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
     roughnessFactor=mix(clamp(roughnessFactor+sRough,.05,1.),.06,sWet);`)
@@ -173,14 +186,19 @@ export function finish(material,kind,{local=false}={}){
     if(surfOn>.5){
      vec3 vDirN=normalize(vViewPosition);
      float ndv=clamp(abs(dot(normal,vDirN)),0.,1.);
-     // Live planar reflection on wet asphalt (single bilinear filtered tap + Schlick Fresnel = 5x faster!)
-     if(sWet>.02&&mirrorOn>.5&&vSurfMirror.w>.01){
-      vec2 mUv=vSurfMirror.xy/vSurfMirror.w;
-      if(mUv.x>0.&&mUv.x<1.&&mUv.y>0.&&mUv.y<1.){
-       vec2 jit=(texture2D(surfNoise,vSurfP.xz/3.2).rg-.5)*.005*(1.-sWet*.55);
-       vec3 mir=texture2D(reflectMap,clamp(mUv+jit,0.002,0.998)).rgb;
-       float fres=.04+.92*pow(1.-ndv,4.2);
-       outgoingLight=mix(outgoingLight,mir*.94,clamp(fres*sWet*.92,0.,.78));
+     // Live planar reflection OR zero-cost sky-Fresnel water sheen on wet asphalt!
+     if(sWet>.02){
+      float fres=.04+.92*pow(1.-ndv,4.2);
+      if(mirrorOn>.5&&vSurfMirror.w>.01){
+       vec2 mUv=vSurfMirror.xy/vSurfMirror.w;
+       if(mUv.x>0.&&mUv.x<1.&&mUv.y>0.&&mUv.y<1.){
+        vec2 jit=(texture2D(surfNoise,vSurfP.xz/3.2).rg-.5)*.005*(1.-sWet*.55);
+        vec3 mir=texture2D(reflectMap,clamp(mUv+jit,0.002,0.998)).rgb;
+        outgoingLight=mix(outgoingLight,mir*.94,clamp(fres*sWet*.92,0.,.78));
+       }
+      }else{
+       vec3 skySheen=mix(vec3(.22,.28,.38),vec3(.68,.56,.46),1.-ndv)*(1.-sNight*.65)+vec3(.08,.12,.22)*sNight;
+       outgoingLight=mix(outgoingLight,skySheen,clamp(fres*sWet*.58,0.,.46));
       }
      }
      if(sC.w>0.){
@@ -191,7 +209,7 @@ export function finish(material,kind,{local=false}={}){
     }
     #include <opaque_fragment>`)
  }
- material.customProgramCacheKey=()=>local?'finish-local-v2':'finish-v2'
+ material.customProgramCacheKey=()=>local?'finish-local-v3':'finish-v3'
  return material
 }
 

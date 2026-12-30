@@ -7,9 +7,10 @@ export const $=id=>document.getElementById(id), pi=Math.PI, sin=Math.sin, cos=Ma
 export let seed=71234
 export function rand(){seed=seed*16807%2147483647;return seed/2147483647}
 export const scene=new T.Scene(), camera=new T.PerspectiveCamera(62,1,.055,840)
-export const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:true,powerPreference:'high-performance'})
+export const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:false,powerPreference:'high-performance'})
 renderer.shadowMap.enabled=true
-renderer.shadowMap.type=T.PCFSoftShadowMap
+renderer.shadowMap.type=T.PCFShadowMap
+const maxAniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()||4)
 // Single ACES Filmic output transform: Light mode tone-maps in WebGL; Full mode tone-maps inside createPost()
 renderer.toneMapping=T.ACESFilmicToneMapping
 export const EXPOSURE=0.95
@@ -25,10 +26,11 @@ export const atmos={
   inside:false,
 }
 export function resize(){
- // Cap drawing buffer crisply (~1920px wide / 1.25x DPR) for locked 60+ FPS on high-DPI laptops
- renderer.setPixelRatio(Math.min(devicePixelRatio,1.25,1920/innerWidth))
+ // Allow up to crisp 4K UHD (3840x2160) on HiDPI/4K displays; DRS in perf.js adapts internal geometry scale
+ const cap=Math.min(Math.max(devicePixelRatio||1,1),3840/Math.max(1,innerWidth),2160/Math.max(1,innerHeight))
+ renderer.setPixelRatio(cap)
  renderer.setSize(innerWidth,innerHeight,false)
- camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()
+ camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix()
 }
 onresize=resize;resize()
 const loader=new T.TextureLoader()
@@ -37,7 +39,7 @@ let skySys
 export async function loadTextures(){
  await Promise.all(Object.entries(ASSETS).filter(([name])=>name!=='evening'&&name!=='sky').map(async ([name,url])=>{
   const t=await loader.loadAsync(url)
-  t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;t.wrapS=t.wrapT=T.RepeatWrapping
+  t.colorSpace=T.SRGBColorSpace;t.anisotropy=maxAniso;t.wrapS=t.wrapT=T.RepeatWrapping
   textures[name]=t
  }))
  skySys=createSkySystem(renderer,scene)
@@ -46,7 +48,7 @@ export async function loadTextures(){
 export function painted(w,h,fn){
  const c=document.createElement('canvas');c.width=w;c.height=h
  fn(c.getContext('2d'),w,h)
- const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=8;t.wrapS=t.wrapT=T.RepeatWrapping;return t
+ const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;t.anisotropy=maxAniso;t.wrapS=t.wrapT=T.RepeatWrapping;return t
 }
 const mats=new Map()
 export function mat(c,props){
@@ -65,7 +67,7 @@ export function tex(id,x=1,y=1,color=0xffffff){
  }
  return mats.get(key)
 }
-const cube=new T.BoxGeometry(),round=new RoundedBoxGeometry(1,1,1,2,.19),sphere=new T.SphereGeometry(.5,14,11),cylinder=new T.CylinderGeometry(1,1,1,20),sheet=new T.PlaneGeometry()
+const cube=new T.BoxGeometry(),round=new RoundedBoxGeometry(1,1,1,1,.16),sphere=new T.SphereGeometry(.5,10,8),cylinder=new T.CylinderGeometry(1,1,1,14),sheet=new T.PlaneGeometry()
 export function group(parent,x=0,y=0,z=0,rot=0){
  const g=new T.Group();parent.add(g);g.position.set(x,y,z);g.rotation.y=rot;return g
 }
@@ -82,7 +84,7 @@ export const floor=(p,c,x,y,z,w,d)=>{const o=plane(p,c,x,y,z,w,d);o.rotation.x=-
 const rings=new Map()
 export function ring(p,c,x,y,z,r,t){
  let k=Math.round(t/r*1000)
- if(!rings.has(k))rings.set(k,new T.TorusGeometry(1,t/r,9,36))
+ if(!rings.has(k))rings.set(k,new T.TorusGeometry(1,t/r,7,24))
  return mesh(p,rings.get(k),c,x,y,z,r,r,r)
 }
 export function rod(p,c,a,b,r){
@@ -105,20 +107,41 @@ export function shade(p,x,y,z,w,d){
  return floor(p,contactMat,x,y,z,w,d)
 }
 // Static meshes share vertex data and draw calls. Keep separate campus sectors for culling.
-export function batch(g,sector=0){
+const whiteInstMats=new Map()
+function batchMaterial(f){
+ const m=f.material
+ const sig=[m.roughness,m.metalness,m.envMapIntensity,m.side,m.userData?.look||'',m.polygonOffset?m.polygonOffsetFactor:0].join(':')
+ if(!whiteInstMats.has(sig)){
+  const wm=m.clone();wm.color.setHex(0xffffff);wm.userData={...m.userData}
+  if(m.onBeforeCompile)wm.onBeforeCompile=m.onBeforeCompile
+  if(m.customProgramCacheKey)wm.customProgramCacheKey=m.customProgramCacheKey
+  whiteInstMats.set(sig,wm)
+ }
+ return whiteInstMats.get(sig)
+}
+export function batch(g,sector=0,mergeColors=false){
  g.updateWorldMatrix(true,true)
  const inverse=g.matrixWorld.clone().invert(),bins=new Map()
  g.traverse(o=>{
-  if(!o.isMesh)return
-  let k=o.geometry.id+','+o.material.id
+  if(!o.isMesh||o.isInstancedMesh)return
+  const m=o.material
+  const canMergeColor=mergeColors&&m.type==='MeshStandardMaterial'&&!m.map&&!m.normalMap&&!m.alphaMap&&!m.roughnessMap&&!m.transparent&&!m.vertexColors&&!m.emissive.getHex()
+  let k=canMergeColor
+   ?[o.geometry.id,'mc',m.roughness,m.metalness,m.envMapIntensity,m.side,m.userData?.look||'',m.polygonOffset?m.polygonOffsetFactor:0,o.castShadow?1:0].join(':')
+   :(o.geometry.id+','+m.id+','+(o.castShadow?1:0))
   if(sector)k+=','+Math.round(o.matrixWorld.elements[12]/sector)+','+Math.round(o.matrixWorld.elements[14]/sector)
   if(!bins.has(k))bins.set(k,[])
   bins.get(k).push(o)
  })
  g.clear()
  for(const list of bins.values()){
-  const f=list[0],m=new T.InstancedMesh(f.geometry,f.material,list.length)
-  list.forEach((o,i)=>m.setMatrixAt(i,o.matrixWorld.premultiply(inverse)))
+  const f=list[0],sameMat=list.every(o=>o.material===f.material)
+  const useMat=sameMat?f.material:batchMaterial(f)
+  const m=new T.InstancedMesh(f.geometry,useMat,list.length)
+  list.forEach((o,i)=>{
+   m.setMatrixAt(i,o.matrixWorld.premultiply(inverse))
+   if(!sameMat)m.setColorAt(i,o.material.color)
+  })
   m.castShadow=f.castShadow;m.receiveShadow=true;g.add(m)
  }
 }
@@ -214,8 +237,8 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  tmpP.applyMatrix4(snapLight)
  sun.target.position.copy(tmpP)
  sun.position.copy(tmpP).addScaledVector(toSun,135)
- // Re-render shadow map only when light/view shifted or every 4th tick for crisp 60 FPS
- if(sun.target.position.distanceToSquared(lastSunTarget)>.20||sun.position.distanceToSquared(lastSunPos)>.80||shadowTick++%4===0){
+ // Re-render shadow map only when light/view shifted noticeably or every 6th tick while moving
+ if(sun.target.position.distanceToSquared(lastSunTarget)>.22||sun.position.distanceToSquared(lastSunPos)>.85||(shadowTick++%6===0&&sun.target.position.distanceToSquared(lastSunTarget)>.005)){
   lastSunTarget.copy(sun.target.position);lastSunPos.copy(sun.position)
   renderer.shadowMap.needsUpdate=true
  }

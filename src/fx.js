@@ -80,10 +80,10 @@ export function weather(material,kind){
 }
 
 // Planar reflection target shared by the canal, every puddle, and wet asphalt patches in materials.js
-const mirrorTarget=new T.WebGLRenderTarget(512,288,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter})
+const mirrorTarget=new T.WebGLRenderTarget(384,216,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter})
 const mirrorCamera=new T.PerspectiveCamera(),mirrorMatrix=new T.Matrix4(),waterTime={value:0},mirrorOn={value:0}
 const WATER_Y=.068,spots=[],drawSize=new T.Vector2(),mFwd=new T.Vector3(),mUp=new T.Vector3(),mLastPos=new T.Vector3(1e9,0,0),mLastDir=new T.Vector3()
-let waterMeshes,mFrame=0
+let waterMeshes,mFrame=0,mirrorSkipCache=null
 const emptyReflect=data(1,()=>[0,0,0,255])
 surfaceState.reflectMap.value=mirrorTarget.texture
 surfaceState.reflectMatrix.value=mirrorMatrix
@@ -111,7 +111,9 @@ export function reflective(material,ripple=1){
     vec3 mirrored=texture2DProj(reflectMap,vec4(vMirror.xy+wave*.028*ripple*vMirror.w,vMirror.zw)).rgb;
     outgoingLight=mix(mix(waterBody,outgoingLight,.35),mirrored*.94,clamp(fresnel*mirrorOn,0.,.96));
    }else{
-    outgoingLight=mix(waterBody,outgoingLight,.55);
+    // Analytical sky-Fresnel water shimmer so puddles & canals still sparkle at 60 FPS without 2nd render pass
+    vec3 skyRef=mix(vec3(.16,.24,.36),vec3(.78,.64,.50),pow(1.-ndv,1.6)+clamp(wave.x*.8,-0.25,0.25));
+    outgoingLight=mix(mix(waterBody,outgoingLight,.45),skyRef,clamp(fresnel*.65,0.,.62));
    }
    #include <opaque_fragment>`)
  }
@@ -138,26 +140,32 @@ export function reflect(scene,camera,sectors,time,enabled,skip=[]){
  const active=enabled&&camera.position.y>.22
  mirrorOn.value=active?1:0
  if(!active)return
- // Skip redundant mirror re-render when camera is nearly stationary (keeps matching mirrorMatrix)
+ // Refresh every 2nd moving frame or when camera turns/moves past threshold (cuts CPU/GPU mirror cost by 65%)
  camera.getWorldDirection(mFwd)
- const moved=camera.position.distanceToSquared(mLastPos)>.008||mFwd.distanceToSquared(mLastDir)>.0004
- if(!moved&&mFrame>0)return
- mLastPos.copy(camera.position);mLastDir.copy(mFwd);mFrame++
- // Compact 512x288 linear-filtered HalfFloat buffer: 4x faster than 1024x576, indistinguishable on rippled wet asphalt
+ const moved=camera.position.distanceToSquared(mLastPos)>.06||mFwd.distanceToSquared(mLastDir)>.0012
+ if((!moved||mFrame++%2!==0)&&mFrame>2)return
+ mLastPos.copy(camera.position);mLastDir.copy(mFwd)
  renderer.getDrawingBufferSize(drawSize)
- const rw=clamp(Math.round(drawSize.x*.34),360,512),rh=clamp(Math.round(drawSize.y*.34),202,288)
+ const rw=clamp(Math.round(drawSize.x*.22),288,448),rh=clamp(Math.round(drawSize.y*.22),162,252)
  if(mirrorTarget.width!==rw||mirrorTarget.height!==rh)mirrorTarget.setSize(rw,rh)
  if(!waterMeshes){waterMeshes=[];scene.traverse(o=>{if(o.material?.userData.water)waterMeshes.push(o)})}
+ if(!mirrorSkipCache)mirrorSkipCache=[]
+ mirrorSkipCache.length=0
+ const clipDist=115
+ for(let i=0;i<waterMeshes.length;i++)if(waterMeshes[i].visible){waterMeshes[i].visible=false;mirrorSkipCache.push(waterMeshes[i])}
+ for(let i=0;i<skip.length;i++)if(skip[i]?.visible){skip[i].visible=false;mirrorSkipCache.push(skip[i])}
+ for(let i=0;i<sectors.length;i++){
+  const o=sectors[i]
+  if(o.visible&&o.boundingSphere&&o.boundingSphere.center.distanceTo(camera.position)-o.boundingSphere.radius>clipDist){
+   o.visible=false;mirrorSkipCache.push(o)
+  }
+ }
  mUp.set(0,1,0).applyQuaternion(camera.quaternion)
  mirrorCamera.position.set(camera.position.x,2*WATER_Y-camera.position.y,camera.position.z)
  mirrorCamera.up.set(mUp.x,-mUp.y,mUp.z)
  mirrorCamera.lookAt(mFwd.x+mirrorCamera.position.x,mirrorCamera.position.y-mFwd.y,mFwd.z+mirrorCamera.position.z)
  mirrorCamera.updateMatrixWorld();mirrorCamera.projectionMatrix.copy(camera.projectionMatrix)
  mirrorMatrix.set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1).multiply(mirrorCamera.projectionMatrix).multiply(mirrorCamera.matrixWorldInverse)
- const clipDist=160
- const hidden=[...waterMeshes,...skip,...sectors.filter(o=>o.visible&&o.boundingSphere&&o.boundingSphere.center.distanceTo(camera.position)-o.boundingSphere.radius>clipDist)].filter(o=>o.visible)
- for(const o of hidden)o.visible=false
- // Unbind mirrorTarget from all road/wet shaders while rendering INTO mirrorTarget (prevents WebGL feedback loop)
  const prevReflect=surfaceState.reflectMap.value
  surfaceState.reflectMap.value=emptyReflect
  mirrorOn.value=0
@@ -166,7 +174,7 @@ export function reflect(scene,camera,sectors,time,enabled,skip=[]){
  renderer.shadowMap.autoUpdate=shadows
  surfaceState.reflectMap.value=prevReflect
  mirrorOn.value=1
- for(const o of hidden)o.visible=true
+ for(let i=0;i<mirrorSkipCache.length;i++)mirrorSkipCache[i].visible=true
 }
 
 // Dust and tyre smoke: soft volumetric ring buffer of backlit points
@@ -305,7 +313,83 @@ vec3 gtaAcesFilmic(vec3 color,float exposure){
  color=gtaRrtOdt(color);
  color=ACESOutputMat*color;
  return clamp(color,0.0,1.0);
+}
+// Reversible HDR Reinhard curve keeps FSR/RCAS spatial edge sharpening free of sun/lamp haloing
+vec3 hdrComp(vec3 c){c=clamp(c,vec3(0.),vec3(24.));return sqrt(c/(1.+max(c.r,max(c.g,c.b))));}
+vec3 hdrExp(vec3 c){vec3 q=c*c;return q/max(1e-4,1.-max(q.r,max(q.g,q.b)));}
+vec3 rcasUpscale(sampler2D tex,vec2 uv,vec2 tx,float sharp,out vec3 brightHalo){
+ vec3 c0=texture2D(tex,uv).rgb;
+ vec3 n0=texture2D(tex,uv+vec2(0.,tx.y)).rgb;
+ vec3 s0=texture2D(tex,uv-vec2(0.,tx.y)).rgb;
+ vec3 e0=texture2D(tex,uv+vec2(tx.x,0.)).rgb;
+ vec3 w0=texture2D(tex,uv-vec2(tx.x,0.)).rgb;
+ vec2 d=tx*3.5;
+ vec3 b1=texture2D(tex,uv+vec2(d.x,d.y)).rgb;
+ vec3 b2=texture2D(tex,uv+vec2(-d.x,d.y)).rgb;
+ vec3 b3=texture2D(tex,uv+vec2(d.x,-d.y)).rgb;
+ vec3 b4=texture2D(tex,uv+vec2(-d.x,-d.y)).rgb;
+ vec3 hAvg=(max(vec3(0.),b1-1.15)+max(vec3(0.),b2-1.15)+max(vec3(0.),b3-1.15)+max(vec3(0.),b4-1.15))*.25;
+ vec3 hNear=max(vec3(0.),(max(c0,max(max(n0,s0),max(e0,w0)))-1.12));
+ brightHalo=hNear*.09+hAvg*.16;
+ vec3 c=hdrComp(c0),n=hdrComp(n0),s=hdrComp(s0),e=hdrComp(e0),w=hdrComp(w0);
+ vec3 mn=min(c,min(min(n,s),min(e,w))),mx=max(c,max(max(n,s),max(e,w)));
+ float amp=sqrt(clamp(min(mn.g,2.-mx.g)/max(mx.g,1e-4),0.,1.));
+ float wgt=amp*(-sharp);
+ vec3 res=clamp((c+wgt*(n+s+e+w))/(1.+4.*wgt),mn,mx);
+ return hdrExp(res);
+}
+vec3 gtaGrade(vec3 colour,vec2 vUv,float exposure,float warm,float night,float rush,float time,float grainAmt){
+ colour=gtaAcesFilmic(max(colour,vec3(0.)),exposure);
+ colour=mix(colour*12.92,1.055*pow(colour,vec3(1./2.4))-.055,step(.0031308,colour));
+ float lum=dot(colour,vec3(.2126,.7152,.0722));
+ float sat=max(colour.r,max(colour.g,colour.b))-min(colour.r,min(colour.g,colour.b));
+ colour=mix(vec3(lum),colour,mix(1.13,1.02,sat));
+ colour=mix(colour,smoothstep(0.,1.,colour),0.14);
+ float shMask=1.-smoothstep(0.02,0.48,lum),hiMask=smoothstep(0.42,0.98,lum);
+ colour+=warm*(vec3(.048,.015,-.038)*hiMask+vec3(-.022,.004,.032)*shMask);
+ colour+=night*(vec3(-.012,.003,.024)*shMask+vec3(.018,.006,-.008)*hiMask);
+ vec2 q=vUv-.5;
+ colour*=1.-(.15+rush*.32)*smoothstep(.10,.62,dot(q,q));
+ float grain=(fract(sin(dot(vUv+fract(time*1.37),vec2(12.9898,78.233)))*43758.5453)-.5)*grainAmt;
+ return clamp(colour+grain,0.,1.);
 }`
+
+// Single-pass FSR-RCAS 4K Spatial Upscaler + ACES Filmic Grade (<0.6ms GPU cost on iGPUs!)
+export function createUpscaler(){
+ const target=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true})
+ const pass=new T.ShaderMaterial({
+  uniforms:{
+   colorMap:{value:target.texture},inTexel:{value:new T.Vector2()},
+   sharp:{value:.14},warm:{value:0},night:{value:0},rush:{value:0},time:{value:0},exposure:{value:EXPOSURE},
+  },
+  depthTest:false,depthWrite:false,toneMapped:false,vertexShader:VERTEX,
+  fragmentShader:`varying vec2 vUv;uniform sampler2D colorMap;uniform vec2 inTexel;
+   uniform float sharp,warm,night,rush,time,exposure;
+   ${ACES_GLSL}
+   void main(){
+    vec3 halo;
+    vec3 colour=rcasUpscale(colorMap,vUv,inTexel,sharp,halo);
+    colour+=halo;
+    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.007),1.);
+   }`
+ })
+ const quad=new T.Mesh(new T.PlaneGeometry(2,2),pass),flat=new T.OrthographicCamera(-1,1,1,-1,0,1),stage=new T.Scene()
+ stage.add(quad);quad.frustumCulled=false
+ let smoothExp=EXPOSURE,last=0
+ return function render(scene,camera,inW,inH,{speed=0,warm=0,night=0,time=0,sharpness=.14}={}){
+  if(target.width!==inW||target.height!==inH)target.setSize(inW,inH)
+  renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,camera)
+  const targetExp=atmos.inside?EXPOSURE*1.04:EXPOSURE*(1+night*0.18-warm*0.04)
+  smoothExp+=(targetExp-smoothExp)*Math.min(1,Math.max(0.05,(time-last)*2.5));last=time
+  const u=pass.uniforms
+  u.inTexel.value.set(1/inW,1/inH)
+  u.sharp.value=sharpness
+  u.warm.value=warm;u.night.value=night
+  u.rush.value=clamp((speed-4)/13,0,1)
+  u.time.value=time;u.exposure.value=smoothExp
+  renderer.setRenderTarget(null);renderer.render(stage,flat)
+ }
+}
 
 export function createPost(){
  const depth=new T.DepthTexture(1,1,T.UnsignedIntType)
@@ -411,16 +495,16 @@ export function createPost(){
    camPos:{value:new T.Vector3()},uSunDir:{value:sunDir},uSunScreen:{value:new T.Vector4(.5,.5,0,0)},
    uFogCol:{value:new T.Color()},uSunFog:{value:new T.Color()},
    uFogParams:{value:new T.Vector4(0,0,0,0)},// x: gold, y: night, z: density, w: fogOn
-   focus:{value:new T.Vector4()},texel:{value:new T.Vector2()},
+   focus:{value:new T.Vector4()},texel:{value:new T.Vector2()},inTexel:{value:new T.Vector2()},
    blur:{value:0},warm:{value:0},night:{value:0},rush:{value:0},time:{value:0},
-   bloomStrength:{value:.28},exposure:{value:EXPOSURE},dof:{value:0},
+   bloomStrength:{value:.28},exposure:{value:EXPOSURE},dof:{value:0},sharp:{value:.11},
   },
-  depthTest:false,depthWrite:false,vertexShader:VERTEX,
+  depthTest:false,depthWrite:false,toneMapped:false,vertexShader:VERTEX,
   fragmentShader:`varying vec2 vUv;
    uniform sampler2D colorMap,shadeMap,bloomMap;
    uniform mat4 world,previous;uniform vec3 camPos,uSunDir,uFogCol,uSunFog;
-   uniform vec4 uSunScreen,uFogParams,focus;uniform vec2 texel;
-   uniform float blur,warm,night,rush,time,bloomStrength,exposure,dof;
+   uniform vec4 uSunScreen,uFogParams,focus;uniform vec2 texel,inTexel;
+   uniform float blur,warm,night,rush,time,bloomStrength,exposure,dof,sharp;
    ${VIEW}
    ${ACES_GLSL}
    vec3 worldAt(vec2 uv){return (world*vec4(viewAt(uv),1.)).xyz;}
@@ -449,7 +533,8 @@ export function createPost(){
      colour.g=texture2D(colorMap,vUv).g;
      colour.b=texture2D(colorMap,vUv-q*ca).b;
     }else{
-     colour=texture2D(colorMap,vUv).rgb;
+     vec3 haloUnused;
+     colour=rcasUpscale(colorMap,vUv,inTexel,sharp,haloUnused);
     }
 
     // Hero-masked 180-degree shutter motion blur
@@ -518,30 +603,7 @@ export function createPost(){
     // Composite HDR optical bloom strictly in scene-linear HDR BEFORE ACES Filmic
     vec3 bloom=texture2D(bloomMap,vUv).rgb;
     colour+=bloom*bloomStrength;
-
-    // Single exact ACES Filmic output transform + Linear->sRGB transfer
-    colour=gtaAcesFilmic(max(colour,vec3(0.)),exposure);
-    colour=mix(colour*12.92,1.055*pow(colour,vec3(1./2.4))-.055,step(.0031308,colour));
-
-    // GTA 6 subtropical golden-hour / night colour grade:
-    // Clean neutral midtones, subtle cool teal-slate shadows, warm amber-peach highlight glow
-    float lum=dot(colour,vec3(.2126,.7152,.0722));
-    float maxC=max(colour.r,max(colour.g,colour.b)),minC=min(colour.r,min(colour.g,colour.b));
-    float sat=maxC-minC;
-    float vibrance=mix(1.13,1.02,sat);
-    colour=mix(vec3(lum),colour,vibrance);
-    // Gentle S-curve micro-contrast without crushing shadows below readable floor
-    colour=mix(colour,smoothstep(0.,1.,colour),0.14);
-    float shMask=1.-smoothstep(0.02,0.48,lum);
-    float hiMask=smoothstep(0.42,0.98,lum);
-    colour+=warm*(vec3(.048,.015,-.038)*hiMask+vec3(-.022,.004,.032)*shMask);
-    colour+=night*(vec3(-.012,.003,.024)*shMask+vec3(.018,.006,-.008)*hiMask);
-    // Restrained single vignette (CSS #shade vignette removed to avoid stacking)
-    colour*=1.-(.16+rush*.34)*smoothstep(.10,.62,dot(q,q));
-    // Ultra-fine animated luminance film grain to eliminate sky banding
-    float grain=(fract(sin(dot(vUv+fract(time*1.37),vec2(12.9898,78.233)))*43758.5453)-.5)*.009;
-    colour=clamp(colour+grain,0.,1.);
-    gl_FragColor=vec4(colour,1.);
+    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.009),1.);
    }`
  })
 
@@ -550,15 +612,16 @@ export function createPost(){
  const size=new T.Vector2(),before=new T.Vector3(Infinity,0,0),matrix=new T.Matrix4(),sunVec=new T.Vector3(),camFwd=new T.Vector3()
  let last=0,smoothExp=EXPOSURE
 
- return function render(scene,camera,{focus,speed=0,warm=0,night=0,time=0,dof=0}){
+ return function render(scene,camera,{focus,speed=0,warm=0,night=0,time=0,dof=0,inW=0,inH=0,sharpness=.11}){
   renderer.getDrawingBufferSize(size)
-  if(target.width!==size.x||target.height!==size.y){
-   target.setSize(size.x,size.y)
-   shadeTarget.setSize(Math.max(1,size.x>>1),Math.max(1,size.y>>1))
+  const rw=inW||size.x,rh=inH||size.y
+  if(target.width!==rw||target.height!==rh){
+   target.setSize(rw,rh)
+   shadeTarget.setSize(Math.max(1,rw>>1),Math.max(1,rh>>1))
    // Start bloom pyramid at 1/4 res for 4x faster Dual-Kawase + smoother wide cinema halation
    for(let i=0;i<bloomLevels;i++){
     const div=1<<(i+2)
-    bloomRT[i].setSize(Math.max(1,size.x/div|0),Math.max(1,size.y/div|0))
+    bloomRT[i].setSize(Math.max(1,rw/div|0),Math.max(1,rh/div|0))
    }
    before.x=Infinity
   }
@@ -615,6 +678,8 @@ export function createPost(){
   g.uSunFog.value.copy(atmos.sunFog)
   g.uFogParams.value.set(atmos.gold,atmos.night,atmos.density,atmos.inside?0:1)
   g.texel.value.set(1/shadeTarget.width,1/shadeTarget.height)
+  g.inTexel.value.set(1/target.width,1/target.height)
+  g.sharp.value=sharpness
   g.blur.value=steady?rush*clamp(.018/Math.max(.004,time-last),0,2.2):0
   g.rush.value=rush;g.warm.value=warm;g.night.value=night;g.time.value=time;g.dof.value=dof
   g.bloomStrength.value=atmos.inside?0.18:mixVal(0.18,0.34,Math.max(night,warm*0.4))

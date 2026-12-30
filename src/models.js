@@ -43,16 +43,27 @@ function face(head,skin,{lips=0x8d453a,full=true}={}){
  ball(head,skin,0,-.018,-.126,.028,.024,.032)
  // Eyes with realistic catchlight cornea + upper brow ridge
  for(const s of [-1,1]){
-  ball(head,scleraMat,.039*s,.024,-.104,.028,.015,.016)
-  ball(head,irisMat,.039*s,.024,-.111,.013,.013,.007)
-  box(head,browMat,.041*s,.050,-.108,.042,.008,.013).rotation.z=-s*.08
-  ball(head,skin,.099*s,.010,.006,.028,.056,.032)
+  ball(head,scleraMat,.039*s,.024,-.104,.028,.015,.016).castShadow=false
+  ball(head,irisMat,.039*s,.024,-.111,.013,.013,.007).castShadow=false
+  const brow=box(head,browMat,.041*s,.050,-.108,.042,.008,.013);brow.rotation.z=-s*.08;brow.castShadow=false
+  ball(head,skin,.099*s,.010,.006,.028,.056,.032).castShadow=false
  }
  // Upper & lower lips
- ball(head,lips,0,-.056,-.105,.046,.011,.016)
- if(full)ball(head,lips,0,-.066,-.102,.038,.012,.016)
+ ball(head,lips,0,-.056,-.105,.046,.011,.016).castShadow=false
+ if(full)ball(head,lips,0,-.066,-.102,.038,.012,.016).castShadow=false
  // Subtle jaw shadow/chin contour
- ball(head,skin,0,-.098,-.072,.064,.044,.06)
+ ball(head,skin,0,-.098,-.072,.064,.044,.06).castShadow=false
+}
+function bakeBone(g){
+ const kids=g.children.filter(c=>!c.isMesh)
+ for(const k of kids)g.remove(k)
+ batch(g,0,true)
+ for(const k of kids)g.add(k)
+}
+function bakePerson(p){
+ bakeBone(p.head);bakeBone(p.torso)
+ for(const l of p.limbs){bakeBone(l.arm);bakeBone(l.elbow);bakeBone(l.leg);bakeBone(l.knee)}
+ p.pose(0,0)
 }
 
 function sneaker(knee,accent=0xffffff){
@@ -229,7 +240,7 @@ export function student(parent,color=0xef5f0c,variant=Math.floor(Math.random()*6
   ball(head,hairC,0,.118,-.02,.202,.072,.186)
  }
  for(const {knee} of p.limbs)sneaker(knee,v%2?0x22262e:0xf2f0eb)
- batch(p.torso);p.pose(0,0)
+ bakePerson(p)
  return p
 }
 
@@ -283,7 +294,7 @@ function ashok(parent,color){
   soft(knee,leather(0x281811),0,-.44,-.044,.106,.056,.252)
   soft(knee,black,0,-.465,-.044,.110,.022,.262)
  }
- batch(torso);p.pose(0,0)
+ bakePerson(p)
  return p
 }
 
@@ -332,7 +343,7 @@ function rashmi(parent,color){
   soft(knee,skin,0,-.435,-.034,.082,.048,.19)
   soft(knee,leather(0x6b4024),0,-.462,-.040,.095,.024,.215)
  }
- batch(torso);p.pose(0,0)
+ bakePerson(p)
  return p
 }
 

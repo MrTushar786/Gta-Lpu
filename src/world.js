@@ -374,8 +374,8 @@ function networkSurface(list,pad,y,material){
   const r=w/2+pad
   for(let i=0;i<q.length;i++){
    const [a,b]=q[i]
-   for(let j=0;j<16;j++){
-    const u=j*pi/8,v=(j+1)*pi/8
+   for(let j=0;j<10;j++){
+    const u=j*pi/5,v=(j+1)*pi/5
     pt(a,b);pt(a+r*sin(u),b+r*cos(u));pt(a+r*sin(v),b+r*cos(v))
    }
    if(!i)continue
@@ -414,7 +414,7 @@ function network(){
  const dashes=(q,gap,long,width)=>{
   for(let i=1;i<q.length;i++){
    const [a,b]=q[i-1],[c,d]=q[i],l=Math.hypot(c-a,d-b),r=Math.atan2(c-a,d-b)
-   for(let u=long;u<l-long;u+=gap)box(fixed,0xe9e5d6,a+(c-a)*u/l,.07,b+(d-b)*u/l,width,.012,long,r)
+   for(let u=long;u<l-long;u+=gap)box(fixed,0xe9e5d6,a+(c-a)*u/l,.07,b+(d-b)*u/l,width,.012,long,r).castShadow=false
   }
  }
  for(const l of of('highway'))dashes(l.q,9,4,.22)
@@ -974,7 +974,7 @@ export function makeCampus(){
  features()
  planting()
  dress(fixed)
- batch(fixed,94)
+ batch(fixed,112,true)
  for(const o of fixed.children){o.computeBoundingSphere?.()}
  flora.build()
  index()

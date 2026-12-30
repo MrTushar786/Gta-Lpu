@@ -195,7 +195,7 @@ function shrub(){
 
 const SECTOR=94
 export function createFlora(parent){
- const planted=[],sectors=[]
+ const planted=[],sectors=[],allMeshes=[]
  let prototypes
  function make(){
   const bark=barkTextures(),wide=leafMaterial(broadLeaf()),small=leafMaterial(fineLeaf()),fronds=leafMaterial(frond())
@@ -237,8 +237,8 @@ export function createFlora(parent){
        mesh.setMatrixAt(n,matrix)
        if(leafy)mesh.setColorAt(n,tint.set(p.tint).multiply(shade.setRGB(.78+h*.36,.84+(h*7%1)*.24,.74+(h*3%1)*.22)))
       })
-      mesh.castShadow=true;mesh.receiveShadow=true;mesh.computeBoundingSphere();mesh.visible=false
-      into.push(mesh);parent.add(mesh)
+      mesh.castShadow=into===sector.near&&kind!=='shrub';mesh.receiveShadow=true;mesh.computeBoundingSphere();mesh.visible=false
+      into.push(mesh);allMeshes.push(mesh);parent.add(mesh)
      }
     }
    }
@@ -251,7 +251,7 @@ export function createFlora(parent){
     for(const m of s.far)m.visible=!close&&shown
    }
   },
-  get meshes(){return sectors.flatMap(s=>[...s.near,...s.far])},
+  get meshes(){return allMeshes},
   get count(){return planted.length}
  }
 }

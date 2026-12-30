@@ -2,7 +2,7 @@ import views from '../views.json'
 import {T,scene,camera,renderer,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
 import {surfaceState} from './materials'
 import {createGrass} from './flora'
-import {createPost,createDust,createTracks,reflect,beamLight} from './fx'
+import {createPost,createUpscaler,createDust,createTracks,reflect,beamLight} from './fx'
 import {createPerfManager,PRESETS,PRESET_ORDER} from './perf'
 import {tryEnhanceVehicle,tryEnhanceCharacter} from './assets-loader'
 import {createAudioEngine} from './audio'
@@ -20,13 +20,16 @@ let data={xp:0,stamps:[],club:'',best:0,fx:true,quality:'balanced',hero:'ashok',
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
-let post,dust,tracks,grass,partner
+let post,upscale,dust,tracks,grass,partner
 // the other main character walks beside you, following your own footsteps round corners
 const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:0,fov:62,y:2.4,at:0}
 const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
-const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),bufferSize=new T.Vector2()
+const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),introPos=new T.Vector3()
+let reflectList=null
 try{Object.assign(data,JSON.parse(localStorage.getItem('LPU.v1')))}catch{}
 if(!PRESETS[data.quality])data.quality='balanced'
+if(typeof data.vsr4k!=='boolean')data.vsr4k=true
+if(data.mirror===undefined)data.mirror=null
 if(!leaders[data.hero])data.hero='ashok'
 data.outfit||={}
 const save=()=>{try{localStorage.setItem('LPU.v1',JSON.stringify(data))}catch{}}
@@ -131,11 +134,18 @@ function pause(){
  opt('Campus map','M',mapScreen)
  opt('Controls & activities','?',help)
  opt('Campus record','XP',record)
- opt('Graphics & FPS',PRESETS[data.quality].label+'  ·  DRS 60 FPS',()=>{
-  panel('Graphics preset','Dynamic Resolution Scaling targets locked 60 FPS with crisp native UI. Toggle FPS bar with F2.')
+ opt('Graphics & FPS',PRESETS[data.quality].label+'  ·  60 FPS',()=>{
+  panel('Graphics & 4K Upscaling','FSR/RCAS Spatial Upscaler keeps crisp 4K edges while DRS holds 60 FPS even on low-end GPUs. F2 toggles FPS bar.')
   for(const k of PRESET_ORDER)opt(PRESETS[k].label,PRESETS[k].note,()=>{
-   data.quality=k;data.fx=PRESETS[k].post||PRESETS[k].mirror;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
+   data.quality=k;data.fx=PRESETS[k].post||!!data.mirror;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
   },$('panel'),data.quality===k?'active':'')
+  opt('4K Output (3840×2160 FSR)',data.vsr4k?'Enabled (On)':'Native Display Only',()=>{
+   data.vsr4k=!data.vsr4k;perf?.set4k(data.vsr4k);save();close();toast('4K Output: '+(data.vsr4k?'Enabled':'Native'))
+  },$('panel'),data.vsr4k?'active':'')
+  const mirNow=perf?perf.mirror:PRESETS[data.quality].mirror
+  opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 60 FPS)',()=>{
+   data.mirror=!mirNow;data.fx=PRESETS[data.quality].post||data.mirror;perf?.setMirror(data.mirror);save();close();toast('Live reflections: '+(data.mirror?'On':'Fast IBL'))
+  },$('panel'),mirNow?'active':'')
  })
  opt('Change time','Morning / Noon / Sunset / Night',()=>{panel('Time of day');['Morning','Noon','Sunset','Night'].forEach((n,i)=>opt(n,'',()=>{clock=[7.2,12,17.17,21][i];close()}))})
  opt('Return to theatre','Reset position',()=>{travel(places[0]);P.x=origin[0];P.z=origin[1];reveal=1;viewing=true})
@@ -740,15 +750,16 @@ function graphics(){
   headlight.position.set(P.x-sin(P.yaw)*offset,1.07,P.z-cos(P.yaw)*offset)
   headlight.target.position.set(P.x-sin(P.yaw)*17,0,P.z-cos(P.yaw)*17)
  }
+ const useMir=perf?perf.mirror:false
  // Live ambulance red/blue strobe light casting coloured reflections across wet roads & buildings
  if(siren&&rides[2]){
   const side=Math.floor(t*6)%2
   strobeLight.color.set(side?0xff2416:0x1a8cff)
-  strobeLight.intensity=data.fx&&!indoor?(26+dark*36):0
+  strobeLight.intensity=!indoor&&(data.fx||useMir||dark>.05)?(26+dark*36):0
   strobeLight.position.set(rides[2].x,3.3,rides[2].z)
  }else strobeLight.intensity=0
- // Zero-GC nearest 3 streetlamp PointLights active after dusk (Full mode only)
- if(data.fx&&!indoor&&dark>.06&&lampSpots.length){
+ // Zero-GC nearest 3 streetlamp PointLights active after dusk
+ if(!indoor&&dark>.06&&lampSpots.length){
   bestLampDist[0]=bestLampDist[1]=bestLampDist[2]=85*85
   bestLampIdx[0]=bestLampIdx[1]=bestLampIdx[2]=-1
   const cx=camera.position.x,cz=camera.position.z
@@ -782,8 +793,11 @@ function graphics(){
   partner.pose(companion.walk,companion.v)
  }
  partner.tag.visible=!cart&&camera.position.distanceTo(partner.root.position)>3.2
+ const qcfg=perf?perf.cfg:PRESETS.balanced
+ const crowdRange=qcfg.crowdDist||68
  for(let c of crowd){
-  c.root.visible=!indoor&&dist(c.root.position)<72
+  const dx=c.root.position.x-P.x,dz=c.root.position.z-P.z
+  c.root.visible=!indoor&&(dx*dx+dz*dz)<crowdRange*crowdRange
   if(!c.root.visible)continue
   if(c.state==='ko'){
    c.pose(t,0,'',c.lean||0,'ko',1);continue
@@ -835,13 +849,12 @@ function graphics(){
  camera.rotation.order='YXZ';camera.rotation.set(P.pitch,view,smoothRoll,'YXZ')
  const blend=reveal*reveal*(3-2*reveal)
  if(blend>0){
-  camera.position.lerp(new T.Vector3(...views[0].slice(1,4)),blend)
+  camera.position.lerp(introPos.set(...views[0].slice(1,4)),blend)
   camera.rotation.set(P.pitch*(1-blend),view+(angle-view)*blend,0,'YXZ')
   if(blend>.7){player.root.visible=false;shadow.visible=false;partner.root.visible=false}
  }
  chase.fov=damp(chase.fov,62+(v?speedNorm*speedNorm*21:0),6,beat)
  camera.fov=blend>.99?views[0][6]:chase.fov+10*blend;camera.updateProjectionMatrix()
- const qcfg=perf?perf.cfg:PRESETS.perf
  if(postcard){
   const [name,X,Y,Z,yaw,pitch,fov]=postcard
   camera.position.set(X,Y,Z);camera.rotation.set(pitch,yaw,0,'YXZ')
@@ -850,24 +863,36 @@ function graphics(){
  }else light(P.x,P.z,clock,indoor,t,qcfg.post,qcfg.shadowSpan,qcfg.shadows)
  if(!indoor){
   const cull=postcard?620:qcfg.cullDist
-  for(const o of fixed.children){
-   const b=o.boundingSphere
+  for(let i=0;i<fixed.children.length;i++){
+   const o=fixed.children[i],b=o.boundingSphere
    o.visible=b.center.distanceTo(camera.position)-b.radius<cull
   }
+  for(let i=0;i<rides.length;i++){
+   const r=rides[i]
+   r.root.visible=r===v||Math.hypot(r.x-camera.position.x,r.z-camera.position.z)<cull
+  }
   flora.update(camera.position,postcard?620:qcfg.floraDist,t)
- }
+ }else for(let i=0;i<rides.length;i++)rides[i].root.visible=false
  surfaceState.on.value=qcfg.detail?1:0
  grass.mesh.visible=!indoor&&qcfg.grass
  if(grass.mesh.visible)grass.update(camera.position)
  if(indoor)rooms.waves(t)
  const hour=clock,warm=indoor?0:golden(hour),day=clamp(Math.min(hour-5.5,19.4-hour),0,1),nightAmt=indoor?0:clamp(1-day*1.22,0,1)
  dust.points.visible=!indoor
- renderer.getDrawingBufferSize(bufferSize)
- dust.view(bufferSize.y,camera.fov,dustLight.copy(noon).lerp(amber,warm).lerp(dusky,indoor?0:1-day))
- reflect(scene,camera,[...fixed.children,...flora.meshes],t,qcfg.mirror&&!indoor,[grass.mesh,dust.points])
- if(!qcfg.post){renderer.render(scene,camera);return}
+ const inW=perf?perf.inW:1920,inH=perf?perf.inH:1080
+ dust.view(inH,camera.fov,dustLight.copy(noon).lerp(amber,warm).lerp(dusky,indoor?0:1-day))
+ const mirEnabled=(perf?perf.mirror:qcfg.mirror)&&!indoor
+ if(mirEnabled){
+  reflectList||=[...fixed.children,...flora.meshes]
+  reflect(scene,camera,reflectList,t,true,[grass.mesh,dust.points])
+ }else reflect(scene,camera,[],t,false)
+ const sharpAmt=clamp((qcfg.sharp||.13)+(perf?(1-perf.scale)*.08:0),.06,.24)
+ if(!qcfg.post){
+  upscale(scene,camera,inW,inH,{speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,sharpness:sharpAmt})
+  return
+ }
  focus.set(P.x,1,P.z,van?4.3:cart?2.9:1.7)
- post(scene,camera,{focus,speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,dof:postcard?.36:0})
+ post(scene,camera,{focus,speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,dof:postcard?.36:0,inW,inH,sharpness:sharpAmt})
 }
 function hud(){
  if(vehicleNow){
@@ -898,7 +923,7 @@ function hud(){
  }
  $('perfHud').hidden=!showPerf||!perf
  if(showPerf&&perf)$('perfHud').textContent=perf.stats()+' | '+PRESETS[perf.tier].label
- const near=indoor||places.slice().sort((a,b)=>dist(a)-dist(b))[0]
+ const near=indoor||nearestPlace()
  $('zone').textContent=indoor?near.name:dist(near)<36?near.name:'Campus Road'
  if(follow&&!indoor&&dist(follow)<4)follow=null
  let dest=trip||follow
@@ -912,6 +937,14 @@ function hud(){
  $('objective').onclick=indoor?exitRoom:()=>mapScreen()
  drawMap($('mini'))
 }
+function nearestPlace(){
+ let best=places[0],bestD=1e12
+ for(let i=0;i<places.length;i++){
+  const p=places[i],d=(p.x-P.x)*(p.x-P.x)+(p.z-P.z)*(p.z-P.z)
+  if(d<bestD){bestD=d;best=p}
+ }
+ return best
+}
 function changePlayer(){
  for(const p of [player,partner])if(p)scene.remove(p.root)
  const other=otherHero()
@@ -921,8 +954,8 @@ function changePlayer(){
 }
 async function boot(){
  await loadTextures();makeCampus();changePlayer();regroup()
- post=createPost();dust=createDust(scene);tracks=createTracks(campus);grass=createGrass(campus,surfaceAt)
- perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:60})
+ post=createPost();upscale=createUpscaler();dust=createDust(scene);tracks=createTracks(campus);grass=createGrass(campus,surfaceAt)
+ perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:60,force4k:data.vsr4k,mirrorOverride:data.mirror})
  addEventListener('resize',()=>perf.onResize())
  shadow=shade(scene,0,.09,0,1.5,1.1)
  rides.push(
@@ -951,7 +984,7 @@ async function boot(){
  let last=performance.now(),lastHUD=0
  function tick(now){
   let wallDt=(now-last)/1000
-  let dt=Math.min(.15,wallDt);last=now
+  let dt=Math.min(.06,wallDt);last=now
   if(!screen){
    while(!postcard&&dt>0){let d=Math.min(dt,1/90);simulate(d);dt-=d}
    graphics()
