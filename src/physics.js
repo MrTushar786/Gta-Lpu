@@ -1,47 +1,51 @@
 // Real 3D rigidbody vehicle physics powered by cannon-es RaycastVehicle.
-// Gives every 4-wheel vehicle genuine mass, inertia tensor, 4 independent spring-damper
-// raycast wheels, real pitch/roll/heave quaternion, dynamic drift friction slip, and aero downforce.
+// Uses isolated per-vehicle 120 Hz fixed-timestep worlds, exact static-equilibrium spawn height
+// (zero launch / zero drop), Ackermann steering geometry, anti-roll bars, realistic CoM,
+// progressive drift frictionSlip, ABS rotor lock, and speed-tuned downforce.
 import * as CANNON from 'cannon-es'
 import {T,clamp} from './engine'
 
+// Tuned from real cannon-es RaycastVehicle suspension & Pacejka-inspired grip guidelines:
+// - dampingRelaxation > dampingCompression prevents post-bump oscillation
+// - rollInfluence 0.03-0.08 gives authentic corner lean without flipping
+// - isolated world per vehicle ensures parked cars never jitter or collide at spawn
 const PHYS_PROFILES={
- 'E-cart':     {mass:640,  chH:.48, chY:.64, rest:.30, stiff:52, dampC:5.2, dampR:6.8, grip:3.4, driftGrip:1.05, roll:.14, drive:'RWD'},
- 'Ambulance':  {mass:2600, chH:.92, chY:1.05,rest:.38, stiff:56, dampC:5.6, dampR:7.4, grip:3.3, driftGrip:1.1,  roll:.16, drive:'RWD'},
- 'Sports Car': {mass:1380, chH:.44, chY:.60, rest:.26, stiff:68, dampC:6.8, dampR:8.8, grip:4.2, driftGrip:1.25, roll:.10, drive:'AWD'},
- 'SUV':        {mass:2100, chH:.76, chY:.94, rest:.40, stiff:54, dampC:5.4, dampR:7.2, grip:3.4, driftGrip:1.15, roll:.18, drive:'AWD'},
- 'Sedan':      {mass:1540, chH:.50, chY:.66, rest:.30, stiff:60, dampC:6.0, dampR:7.8, grip:3.8, driftGrip:1.15, roll:.12, drive:'RWD'},
- 'Campus Bus': {mass:6800, chH:1.15,chY:1.38,rest:.42, stiff:58, dampC:6.2, dampR:8.0, grip:2.9, driftGrip:1.2,  roll:.14, drive:'RWD'},
+ 'E-cart':     {mass:640,  chH:.48, rest:.24, stiff:32, dampC:4.0, dampR:4.8, grip:2.6, driftGrip:0.95, roll:.05, arb:1800, drive:'RWD', downforce:.0004},
+ 'Ambulance':  {mass:2600, chH:.86, rest:.32, stiff:36, dampC:4.6, dampR:5.6, grip:2.5, driftGrip:1.05, roll:.06, arb:5200, drive:'RWD', downforce:.0005},
+ 'Sports Car': {mass:1380, chH:.44, rest:.24, stiff:48, dampC:5.8, dampR:6.8, grip:3.4, driftGrip:1.15, roll:.03, arb:4600, drive:'AWD', downforce:.0026},
+ 'SUV':        {mass:2100, chH:.74, rest:.36, stiff:26, dampC:3.6, dampR:4.4, grip:2.5, driftGrip:1.00, roll:.08, arb:4000, drive:'AWD', downforce:.0005},
+ 'Sedan':      {mass:1540, chH:.48, rest:.28, stiff:34, dampC:4.4, dampR:5.2, grip:2.9, driftGrip:1.05, roll:.05, arb:3400, drive:'RWD', downforce:.0014},
+ 'Campus Bus': {mass:6800, chH:1.10,rest:.34, stiff:38, dampC:5.2, dampR:6.4, grip:2.3, driftGrip:1.10, roll:.04, arb:9500, drive:'RWD', downforce:.0003},
 }
 
-const world=new CANNON.World({gravity:new CANNON.Vec3(0,-9.81,0)})
-world.broadphase=new CANNON.SAPBroadphase(world)
-world.allowSleep=false
-
 const groundMat=new CANNON.Material('ground')
-const wheelMat=new CANNON.Material('wheel')
-world.addContactMaterial(new CANNON.ContactMaterial(wheelMat,groundMat,{
- friction:.85,restitution:0,contactEquationStiffness:1e6,
-}))
-
-// Flat world ground plane matching road surface height (y = 0.055)
-const groundBody=new CANNON.Body({mass:0,material:groundMat})
-groundBody.addShape(new CANNON.Plane())
-groundBody.quaternion.setFromEuler(-Math.PI/2,0,0)
-groundBody.position.set(0,.055,0)
-world.addBody(groundBody)
-
-const activeVehicles=new Map()
 const tmpQuat=new T.Quaternion(),tmpEuler=new T.Euler(0,0,0,'YXZ'),tmpFwd=new CANNON.Vec3(),tmpRight=new CANNON.Vec3()
 
 export function createVehiclePhysics(name,spec,x,z,yaw){
  const p=PHYS_PROFILES[name]
  if(!p)return null
 
+ // Isolated 120 Hz physics world per vehicle (zero ghost collisions / parked wake spikes)
+ const world=new CANNON.World({gravity:new CANNON.Vec3(0,-9.81,0)})
+ world.broadphase=new CANNON.SAPBroadphase(world)
+ const groundBody=new CANNON.Body({mass:0,material:groundMat})
+ groundBody.addShape(new CANNON.Plane())
+ groundBody.quaternion.setFromEuler(-Math.PI/2,0,0)
+ groundBody.position.set(0,.055,0)
+ world.addBody(groundBody)
+
  const halfW=spec.track*.5,halfL=spec.base*.5
- const chassisBody=new CANNON.Body({mass:p.mass,linearDamping:.04,angularDamping:.42})
- const chassisShape=new CANNON.Box(new CANNON.Vec3(halfW*.88,p.chH*.42,halfL*.96))
- chassisBody.addShape(chassisShape,new CANNON.Vec3(0,p.chH*.48,0))
- chassisBody.position.set(x,p.chY+p.rest*.35,z)
+ const connLocalY=-p.chH*.22
+ // Exact static-equilibrium spring sag: F = m * stiff * (rest - L) = m * g / 4  =>  sag = g / (4 * stiff)
+ const eqSag=9.81/(4*p.stiff)
+ const eqSuspLen=Math.max(.08,p.rest-eqSag)
+ const restChassisY=.055+spec.r+eqSuspLen-connLocalY
+
+ const chassisBody=new CANNON.Body({mass:p.mass,linearDamping:.03,angularDamping:.36})
+ // Raise chassis box above ground clearance so hard brake dives never scrape/bounce off groundBody
+ const chassisShape=new CANNON.Box(new CANNON.Vec3(halfW*.88,p.chH*.40,halfL*.98))
+ chassisBody.addShape(chassisShape,new CANNON.Vec3(0,p.chH*.42,0))
+ chassisBody.position.set(x,restChassisY,z)
  chassisBody.quaternion.setFromEuler(0,yaw,0)
 
  const vehicle=new CANNON.RaycastVehicle({
@@ -59,47 +63,48 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
   frictionSlip:p.grip,
   dampingRelaxation:p.dampR,
   dampingCompression:p.dampC,
-  maxSuspensionForce:p.mass*38,
+  maxSuspensionForce:p.mass*20,
   rollInfluence:p.roll,
   axleLocal:new CANNON.Vec3(-1,0,0),
   chassisConnectionPointLocal:new CANNON.Vec3(0,0,0),
-  maxSuspensionTravel:p.rest*.75,
-  customSlidingRotationalSpeed:-30,
+  maxSuspensionTravel:p.rest*.82,
+  customSlidingRotationalSpeed:-26,
   useCustomSlidingRotationalSpeed:true,
  }
 
- // Order matches models.js: front (-z in Three.js visual space) and rear (+z)
- // Note: Three.js vehicle faces -Z locally when yaw=0!
+ // Indices: 0=FL, 1=FR, 2=RL, 3=RR (Three.js vehicle nose faces local -Z)
  for(const [isFront,isLeft] of [[true,true],[true,false],[false,true],[false,false]]){
   const cx=isLeft?-halfW:halfW
   const cz=isFront?-halfL:halfL
   vehicle.addWheel({
    ...wheelBaseOpts,
-   chassisConnectionPointLocal:new CANNON.Vec3(cx,-p.chH*.32,cz),
+   chassisConnectionPointLocal:new CANNON.Vec3(cx,connLocalY,cz),
    isFrontWheel:isFront,
   })
  }
 
  vehicle.addToWorld(world)
+ // Initialize wheel raycasts once at equilibrium so spawn renders cleanly
+ world.step(1/120)
+ for(let i=0;i<4;i++)vehicle.updateWheelTransform(i)
+
  const api={
-  name,spec,p,chassisBody,vehicle,
-  active:false,
-  restChassisY:p.chY+p.rest*.15,
-  // Place chassis cleanly at a world spot (teleport, summon, park)
+  name,spec,p,world,chassisBody,vehicle,restChassisY,
   setPose(nx,nz,nyaw){
-   chassisBody.position.set(nx,api.restChassisY,nz)
+   chassisBody.position.set(nx,restChassisY,nz)
    chassisBody.quaternion.setFromEuler(0,nyaw,0)
    chassisBody.velocity.set(0,0,0)
    chassisBody.angularVelocity.set(0,0,0)
    chassisBody.force.set(0,0,0)
    chassisBody.torque.set(0,0,0)
-   for(let i=0;i<vehicle.wheelInfos.length;i++){
+   for(let i=0;i<4;i++){
     vehicle.applyEngineForce(0,i)
     vehicle.setBrake(0,i)
     vehicle.setSteeringValue(0,i)
    }
+   world.step(1/120)
+   for(let i=0;i<4;i++)vehicle.updateWheelTransform(i)
   },
-  // Push vehicle forward/sideways safely after campus wall collision
   stopAt(ox,oz,bounce=.18){
    chassisBody.position.x=ox;chassisBody.position.z=oz
    chassisBody.velocity.x*=-bounce
@@ -109,11 +114,8 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
   getState(){
    tmpQuat.set(chassisBody.quaternion.x,chassisBody.quaternion.y,chassisBody.quaternion.z,chassisBody.quaternion.w)
    tmpEuler.setFromQuaternion(tmpQuat,'YXZ')
-   // Vehicle nose is local -Z
    tmpFwd.set(0,0,-1);chassisBody.quaternion.vmult(tmpFwd,tmpFwd)
    tmpRight.set(1,0,0);chassisBody.quaternion.vmult(tmpRight,tmpRight)
-   const vFwd=chassisBody.velocity.dot(tmpFwd)
-   const vLat=chassisBody.velocity.dot(tmpRight)
    return {
     x:chassisBody.position.x,
     y:chassisBody.position.y,
@@ -122,62 +124,87 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     pitch:tmpEuler.x,
     roll:tmpEuler.z,
     quat:tmpQuat,
-    vFwd,vLat,
+    vFwd:chassisBody.velocity.dot(tmpFwd),
+    vLat:chassisBody.velocity.dot(tmpRight),
     wheels:vehicle.wheelInfos,
    }
   },
-  step(dt,{engineAccel=0,brake=false,steer=0,drift=false,surfaceGrip=1,bump=0,maxSpeed=40,brakeRate=14}){
+  step(dt,{engineAccel=0,brake=false,steer=0,drift=false,surfaceGrip=1,bump=0,maxSpeed=40,brakeRate=14,engineBrake=.35}){
    const wheels=vehicle.wheelInfos
-   // Forward is -Z in chassis space -> negative engineForce pushes chassis forward along -Z
    const totalForce=p.mass*engineAccel
-   const frontShare=p.drive==='AWD'?.38:0
+   const frontShare=p.drive==='AWD'?.36:0
    const rearShare=1-frontShare
-   const dragCoeff=.28+p.mass*.00008
-   const spdSq=chassisBody.velocity.lengthSquared()
-   const aeroDrag=dragCoeff*spdSq
 
-   // Per-wheel suspension + drift friction + brakes
+   // True Ackermann steering geometry: inside front wheel turns sharper than outside wheel
+   let steerL=steer,steerR=steer
+   if(Math.abs(steer)>.005){
+    const turnR=spec.base/Math.tan(Math.abs(steer))
+    const inner=Math.atan(spec.base/Math.max(.5,turnR-halfW))
+    const outer=Math.atan(spec.base/(turnR+halfW))
+    if(steer>0){steerL=outer;steerR=inner}else{steerL=-inner;steerR=-outer}
+   }
+
+   // Progressive front/rear traction + front-biased brakes (62% front / 38% rear)
    for(let i=0;i<4;i++){
     const isFront=i<2
-    vehicle.setSteeringValue(isFront?steer:0,i)
+    vehicle.setSteeringValue(i===0?steerL:i===1?steerR:0,i)
     const mu=isFront?p.grip*surfaceGrip:(drift?p.driftGrip:p.grip)*surfaceGrip
     wheels[i].frictionSlip=mu
     const f=isFront?totalForce*frontShare*.5:totalForce*rearShare*.5
     vehicle.applyEngineForce(f,i)
-    const bForce=brake?p.mass*brakeRate*(isFront?.58:.48):0
+    const bForce=brake?p.mass*brakeRate*(isFront?.62:.38):0
     vehicle.setBrake(bForce,i)
    }
-   // Subtle ABS lateral stabilization when braking hard without handbrake/drift
-   if(brake&&!drift){
-    chassisBody.velocity.x*=Math.exp(-5.5*dt)
-    chassisBody.velocity.z*=Math.exp(-5.5*dt)
+
+   // Anti-Roll Bar (ARB): transfers differential spring compression across front & rear axles
+   if(wheels[0].isInContact&&wheels[1].isInContact){
+    const arbF=(wheels[0].suspensionLength-wheels[1].suspensionLength)*p.arb
+    chassisBody.applyForce(new CANNON.Vec3(0,-arbF,0),wheels[0].chassisConnectionPointWorld)
+    chassisBody.applyForce(new CANNON.Vec3(0,arbF,0),wheels[1].chassisConnectionPointWorld)
+   }
+   if(wheels[2].isInContact&&wheels[3].isInContact){
+    const arbR=(wheels[2].suspensionLength-wheels[3].suspensionLength)*p.arb*.85
+    chassisBody.applyForce(new CANNON.Vec3(0,-arbR,0),wheels[2].chassisConnectionPointWorld)
+    chassisBody.applyForce(new CANNON.Vec3(0,arbR,0),wheels[3].chassisConnectionPointWorld)
    }
 
-   // Gentle chassis road-surface bump impulse on soil/dirt (kept subtle so camera stays rock-steady)
-   if(bump>.35&&spdSq>16&&Math.random()<dt*4){
-    const imp=(Math.random()-.5)*p.mass*bump*.18
-    chassisBody.angularVelocity.x+=imp/p.mass*.12
-    chassisBody.angularVelocity.z+=imp/p.mass*.18
-   }
-
-   // Downforce + aero drag + speed cap
-   tmpFwd.set(0,0,-1);chassisBody.quaternion.vmult(tmpFwd,tmpFwd)
-   const vFwd=chassisBody.velocity.dot(tmpFwd)
+   // Aerodynamic drag + realistic coasting engine braking + speed-scaled downforce
+   const spdSq=chassisBody.velocity.lengthSquared()
    const vNorm=Math.sqrt(spdSq)
    if(vNorm>.1){
-    chassisBody.force.x-=chassisBody.velocity.x/vNorm*aeroDrag
-    chassisBody.force.z-=chassisBody.velocity.z/vNorm*aeroDrag
-    chassisBody.force.y-=Math.min(p.mass*9.5,spdSq*p.mass*.0028)
+    const dragForce=(.26+p.mass*.00007)*spdSq+(Math.abs(engineAccel)<.2&&!brake?p.mass*engineBrake*Math.min(1,vNorm/6):0)
+    chassisBody.force.x-=chassisBody.velocity.x/vNorm*dragForce
+    chassisBody.force.z-=chassisBody.velocity.z/vNorm*dragForce
+    chassisBody.force.y-=Math.min(p.mass*6.5,spdSq*p.mass*p.downforce)
    }
+
+   // Subtle ABS lateral stabilization when braking straight without handbrake
+   if(brake&&!drift&&vNorm>.5){
+    chassisBody.velocity.x*=Math.exp(-4.5*dt)
+    chassisBody.velocity.z*=Math.exp(-4.5*dt)
+   }
+
+   // Very light chassis road vibration only on rough off-road terrain (no airborne jumps!)
+   if(bump>.45&&spdSq>25&&Math.random()<dt*3){
+    chassisBody.angularVelocity.x+=(Math.random()-.5)*bump*.06
+    chassisBody.angularVelocity.z+=(Math.random()-.5)*bump*.08
+   }
+
+   // Fixed 120 Hz physics substepping (consistent across 30 / 60 / 120 / 144 FPS!)
+   world.step(1/120,dt,4)
+
+   // Enforce realistic top speed smoothly
+   tmpFwd.set(0,0,-1);chassisBody.quaternion.vmult(tmpFwd,tmpFwd)
+   const vFwd=chassisBody.velocity.dot(tmpFwd)
    if(Math.abs(vFwd)>maxSpeed){
     const k=maxSpeed/Math.abs(vFwd)
     chassisBody.velocity.x*=k;chassisBody.velocity.z*=k
    }
 
-   // Realistic anti-roll / pitch stabilization so chassis never digs nose into road
+   // Clamp extreme roll/pitch & lock static brake rotor at standstill
    tmpQuat.set(chassisBody.quaternion.x,chassisBody.quaternion.y,chassisBody.quaternion.z,chassisBody.quaternion.w)
    tmpEuler.setFromQuaternion(tmpQuat,'YXZ')
-   const maxTilt=.14
+   const maxTilt=.11
    if(Math.abs(tmpEuler.x)>maxTilt||Math.abs(tmpEuler.z)>maxTilt){
     tmpEuler.x=clamp(tmpEuler.x,-maxTilt,maxTilt)
     tmpEuler.z=clamp(tmpEuler.z,-maxTilt,maxTilt)
@@ -186,22 +213,22 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     chassisBody.angularVelocity.x*=.25;chassisBody.angularVelocity.z*=.25
    }
 
-   world.step(dt)
-   // Real static brake rotor lock + natural chassis leveling damper at standstill
-   if(brake&&Math.hypot(chassisBody.velocity.x,chassisBody.velocity.z)<.45){
+   if(brake&&Math.hypot(chassisBody.velocity.x,chassisBody.velocity.z)<.38){
     chassisBody.velocity.x=0;chassisBody.velocity.z=0;chassisBody.angularVelocity.y=0
-    tmpEuler.x*=Math.exp(-5*dt);tmpEuler.z*=Math.exp(-5*dt)
+    tmpEuler.x*=Math.exp(-7*dt);tmpEuler.z*=Math.exp(-7*dt)
     tmpQuat.setFromEuler(tmpEuler)
     chassisBody.quaternion.set(tmpQuat.x,tmpQuat.y,tmpQuat.z,tmpQuat.w)
-    chassisBody.angularVelocity.x*=Math.exp(-8*dt);chassisBody.angularVelocity.z*=Math.exp(-8*dt)
+    chassisBody.angularVelocity.x*=Math.exp(-10*dt);chassisBody.angularVelocity.z*=Math.exp(-10*dt)
    }
+
+   // Gently stabilize vertical height against rare numerical drift
+   if(chassisBody.position.y<restChassisY-.22){
+    chassisBody.position.y=restChassisY-.22
+    if(chassisBody.velocity.y<0)chassisBody.velocity.y=0
+   }
+
    for(let i=0;i<4;i++)vehicle.updateWheelTransform(i)
   },
  }
- activeVehicles.set(name,api)
  return api
-}
-
-export function stepUnusedVehicles(){
- // Static parked vehicles keep resting height cleanly with zero extra CPU cost
 }

@@ -530,10 +530,11 @@ function simulate(dt){
  if(v){
   const s=v.s,drift=held.shift&&Math.abs(P.v)>3
   const speedRatio=clamp(Math.abs(P.v)/Math.max(12,s.v),0,1)
-  // Speed-sensitive steering with subtle counter-steer assist opposing rear-end slides during drift
-  const maxSteer=(drift?.72:.58)/(1+speedRatio*1.15)
-  const counterAssist=drift&&Math.abs(P.v)>5?-clamp(P.slip*.18,-.12,.12):0
-  P.steer=damp(P.steer,turn*maxSteer+counterAssist,7.2,dt)
+  // Weighted progressive steering rack: smooth turn-in, speed-sensitive lock, subtle drift counter-steer
+  const maxSteer=(drift?.64:.54)/(1+speedRatio*speedRatio*2.6+speedRatio*.5)
+  const counterAssist=drift&&Math.abs(P.v)>6?-clamp(P.slip*.16,-.10,.10):0
+  const steerRate=turn!==0?5.2:(7.8+speedRatio*4.5)
+  P.steer=damp(P.steer,turn*maxSteer+counterAssist,steerRate,dt)
   if(P.shiftT>0)P.shiftT=Math.max(0,P.shiftT-dt)
   if(P.shiftCd>0)P.shiftCd=Math.max(0,P.shiftCd-dt)
 
@@ -558,7 +559,7 @@ function simulate(dt){
    else if(P.rpm<=s.downshift&&P.gear>1){P.gear--;P.shiftT=.08;P.shiftCd=.30;sfx.shift(v.name==='Sports Car',false)}
   }
   const tMult=P.shiftT>0||P.gear===0?0:torqueAt(s,P.rpm)
-  const gearBoost=P.gear>0?(1+.28*Math.max(0,(s.gears[P.gear-1]/s.gears[0])-.25)):1
+  const gearBoost=P.gear>0?(1+.18*Math.max(0,(s.gears[P.gear-1]/s.gears[0])-.35)):1
   const dir=P.gear===-1?-1:1
   const drag=.12+s.drag*P.v*P.v+(road?0:.045*Math.abs(P.v))+(drift?.65:0)
   acc=brake?(Math.abs(P.v)>.05?-Math.sign(P.v)*s.brake:0):dir*activeThrottle*s.acc*tMult*gearBoost
@@ -568,7 +569,7 @@ function simulate(dt){
    // REAL 3D rigidbody cannon-es RaycastVehicle step!
    const prevX=P.x,prevZ=P.z
    const sGrip=road?1:(surface==='hard'?.92:surface==='grass'?.68:.62)
-   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake})
+   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake,engineBrake:P.gear>0?.42:.25})
    const st=v.phys.getState()
    // Verify campus building collision & bounce chassis realistically
    const clear=ok(st.x,st.z)

@@ -352,13 +352,13 @@ export function nameTag(who){
 // High-speed arcade-sim vehicle specs (v in m/s; 1 m/s = 3.6 km/h) with 6-speed gearbox & torque curve data.
 // Keep rides[0..2] intact for check.mjs (E-cart, Bicycle, Ambulance).
 export const specs={
- 'E-cart':     {r:.25, base:1.93,track:1.34,acc:8.5, brake:13.0,v:19.5,hit:1.14,gears:[2.4,1.5],final:3.8,idle:600,redline:5200,upshift:4700,downshift:1800,peak:3200,drag:.0018,note:'Electric shuttle · 70 km/h'},
- 'Bicycle':    {r:.35, base:1.15,track:0,   acc:6.2, brake:9.5, v:14.5,hit:.58, gears:[3.2,2.1,1.5,1.15],final:1.8,idle:500,redline:3200,upshift:2800,downshift:1100,peak:1900,drag:.0026,note:'Pedal power · 52 km/h'},
- 'Ambulance':  {r:.375,base:2.96,track:1.81,acc:15.0,brake:22.0,v:41.7,hit:1.51,gears:[3.5,2.2,1.55,1.18,.95,.80],final:3.9,idle:800,redline:6000,upshift:5400,downshift:2300,peak:3800,drag:.0018,note:'Emergency van · 150 km/h'},
- 'Sports Car': {r:.35, base:2.72,track:1.82,acc:21.5,brake:28.0,v:54.5,hit:1.32,gears:[3.65,2.30,1.62,1.22,.96,.78],final:3.65,idle:950,redline:8200,upshift:7600,downshift:3200,peak:5800,drag:.0013,note:'Verto GT Coupe · 196 km/h'},
- 'SUV':        {r:.42, base:2.88,track:1.92,acc:16.5,brake:24.0,v:44.5,hit:1.45,gears:[3.8,2.35,1.65,1.22,.98,.82],final:3.95,idle:850,redline:6600,upshift:6000,downshift:2600,peak:4400,drag:.0019,note:'GT-X Off-Roader · 160 km/h'},
- 'Sedan':      {r:.34, base:2.76,track:1.78,acc:18.0,brake:25.0,v:47.2,hit:1.32,gears:[3.55,2.22,1.54,1.16,.92,.76],final:3.72,idle:850,redline:7000,upshift:6400,downshift:2800,peak:4900,drag:.0015,note:'Apex Executive · 170 km/h'},
- 'Campus Bus': {r:.49, base:5.4, track:2.24,acc:10.5,brake:18.0,v:34.7,hit:2.0, gears:[4.1,2.55,1.75,1.28,.96,.78],final:4.3,idle:700,redline:4400,upshift:3900,downshift:1700,peak:2600,drag:.0022,note:'LPU Express · 125 km/h'},
+ 'E-cart':     {r:.25, base:1.93,track:1.34,acc:5.2, brake:11.0,v:19.5,hit:1.14,gears:[2.4,1.5],final:3.8,idle:600,redline:5200,upshift:4700,downshift:1800,peak:3200,drag:.0018,note:'Electric shuttle · 70 km/h'},
+ 'Bicycle':    {r:.35, base:1.15,track:0,   acc:5.8, brake:9.5, v:14.5,hit:.58, gears:[3.2,2.1,1.5,1.15],final:1.8,idle:500,redline:3200,upshift:2800,downshift:1100,peak:1900,drag:.0026,note:'Pedal power · 52 km/h'},
+ 'Ambulance':  {r:.375,base:2.96,track:1.81,acc:7.8, brake:15.5,v:41.7,hit:1.51,gears:[3.5,2.2,1.55,1.18,.95,.80],final:3.9,idle:800,redline:6000,upshift:5400,downshift:2300,peak:3800,drag:.0018,note:'Emergency van · 150 km/h'},
+ 'Sports Car': {r:.35, base:2.72,track:1.82,acc:11.2,brake:20.0,v:54.5,hit:1.32,gears:[3.65,2.30,1.62,1.22,.96,.78],final:3.65,idle:950,redline:8200,upshift:7600,downshift:3200,peak:5800,drag:.0013,note:'Verto GT Coupe · 196 km/h'},
+ 'SUV':        {r:.42, base:2.88,track:1.92,acc:8.2, brake:16.5,v:44.5,hit:1.45,gears:[3.8,2.35,1.65,1.22,.98,.82],final:3.95,idle:850,redline:6600,upshift:6000,downshift:2600,peak:4400,drag:.0019,note:'GT-X Off-Roader · 160 km/h'},
+ 'Sedan':      {r:.34, base:2.76,track:1.78,acc:8.8, brake:18.0,v:47.2,hit:1.32,gears:[3.55,2.22,1.54,1.16,.92,.76],final:3.72,idle:850,redline:7000,upshift:6400,downshift:2800,peak:4900,drag:.0015,note:'Apex Executive · 170 km/h'},
+ 'Campus Bus': {r:.49, base:5.4, track:2.24,acc:5.6, brake:13.0,v:34.7,hit:2.0, gears:[4.1,2.55,1.75,1.28,.96,.78],final:4.3,idle:700,redline:4400,upshift:3900,downshift:1700,peak:2600,drag:.0022,note:'LPU Express · 125 km/h'},
 }
 
 // Smooth bell-curve engine torque multiplier (0.78 base -> 1.0 peak -> 0.80 near redline, 0 past cut)
@@ -573,7 +573,8 @@ export function vehicle(parent,name,x,z,angle){
  const reach=name==='Sports Car'||name==='Sedan'?22:name==='Ambulance'||name==='SUV'?20:name==='Campus Bus'?24:bike?13:17
  const wide=name==='Campus Bus'?4.2:name==='Ambulance'||name==='SUV'?3.6:bike?1.8:2.8
  const phys=bike?null:createVehiclePhysics(name,s,x,z,angle)
- const bodyOffsetY=phys?-phys.p.chY+0.02:0
+ const bodyOffsetY=phys?(.055+s.r+phys.p.rest-phys.p.chH*.22)-phys.restChassisY:0
+ void bodyOffsetY
  const beams=beamSpecs.map(([x,y,z])=>beam(body,x,y,z,reach,wide))
  for(const b of beams)b.visible=false
  const heave={x:0,v:0},pitch={x:0,v:0},roll={x:0,v:0},hz=bike?3.2:name==='Sports Car'?2.5:name==='E-cart'?2.1:name==='Campus Bus'?1.4:1.8
@@ -581,13 +582,14 @@ export function vehicle(parent,name,x,z,angle){
  const lamps=(on,braking)=>{lens.emissiveIntensity=on?6.5:0;tail.emissiveIntensity=braking?8.5:on?2.2:0}
  return {name,x,z,angle,root,body,s,phys,wheels,beams,lamps,
   syncPhys(st){
-   // Apply genuine 3D rigidbody chassis pitch/roll/heave from cannon-es RaycastVehicle
-   root.position.set(st.x,Math.max(.055,st.y+bodyOffsetY),st.z)
+   // Map rigidbody CoM height to visual root height so tire bottoms rest flush on road y=0.055
+   const baseLift=phys.restChassisY-.055
+   root.position.set(st.x,Math.max(.03,st.y-baseLift),st.z)
    root.quaternion.copy(st.quat)
    body.position.y=0;body.rotation.set(0,0,0)
    for(let i=0;i<wheels.length&&i<st.wheels.length;i++){
     const wi=st.wheels[i],w=wheels[i]
-    w.pivot.position.y=s.r+(wi.suspensionRestLength-wi.suspensionLength)
+    w.pivot.position.y=s.r-(wi.suspensionRestLength-wi.suspensionLength)*.35
     w.pivot.rotation.y=wi.steering
     w.wheel.rotation.z=-wi.rotation
    }
