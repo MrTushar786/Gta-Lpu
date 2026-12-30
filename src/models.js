@@ -1,6 +1,7 @@
 import {T,mesh,group,pi,cos,sin,clamp,mat,box,soft,ball,cyl,ring,rod,sign,shade,batch,painted} from './engine'
 import {beam} from './fx'
 import {finish} from './materials'
+import {createVehiclePhysics} from './physics'
 
 const black=0x16191f,sole=0xf0ede4,metal=mat(0xc2ced2,{metalness:.9,roughness:.18}),navy=0x192635,red=0xd72520
 const hairDark=0x1b1411
@@ -378,7 +379,7 @@ function finishes(){
   t.colorSpace=T.NoColorSpace;return t
  }
  const gloss=speckle(120,160,1600)
- const coat=(color,metalness=.42,roughness=.32)=>new T.MeshPhysicalMaterial({color,metalness,roughness,roughnessMap:gloss,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:1.9})
+ const coat=(color,metalness=.42,roughness=.32)=>new T.MeshPhysicalMaterial({color,metalness,roughness,roughnessMap:gloss,clearcoat:1,clearcoatRoughness:.03,envMapIntensity:2.25})
  paint=finish(coat(0xf4f4ea,.36,.36),'carpaint',{local:true})
  orange=finish(coat(0xff6d0c,.38,.34),'carpaint',{local:true})
  crimson=finish(coat(0xc91c22,.56,.24),'carpaint',{local:true})
@@ -571,26 +572,44 @@ export function vehicle(parent,name,x,z,angle){
  batch(body)
  const reach=name==='Sports Car'||name==='Sedan'?22:name==='Ambulance'||name==='SUV'?20:name==='Campus Bus'?24:bike?13:17
  const wide=name==='Campus Bus'?4.2:name==='Ambulance'||name==='SUV'?3.6:bike?1.8:2.8
+ const phys=bike?null:createVehiclePhysics(name,s,x,z,angle)
+ const bodyOffsetY=phys?-phys.p.chY+0.02:0
  const beams=beamSpecs.map(([x,y,z])=>beam(body,x,y,z,reach,wide))
  for(const b of beams)b.visible=false
  const heave={x:0,v:0},pitch={x:0,v:0},roll={x:0,v:0},hz=bike?3.2:name==='Sports Car'?2.5:name==='E-cart'?2.1:name==='Campus Bus'?1.4:1.8
  const spring=(q,target,dt,rate,damping,limit)=>{const w=rate*2*pi;q.v+=(w*w*(target-q.x)-2*damping*w*q.v)*dt;q.x=clamp(q.x+q.v*dt,-limit,limit)}
  const lamps=(on,braking)=>{lens.emissiveIntensity=on?6.5:0;tail.emissiveIntensity=braking?8.5:on?2.2:0}
- return {name,x,z,angle,root,body,s,beams,lamps,update(dt,v,steer,acc,siren,t,bump=0,lateral=0){
-  for(let {wheel,pivot,front} of wheels){
-   wheel.rotateZ(-v*dt/r)
-   if(front)pivot.rotation.y=steer
+ return {name,x,z,angle,root,body,s,phys,wheels,beams,lamps,
+  syncPhys(st){
+   // Apply genuine 3D rigidbody chassis pitch/roll/heave from cannon-es RaycastVehicle
+   root.position.set(st.x,Math.max(.055,st.y+bodyOffsetY),st.z)
+   root.quaternion.copy(st.quat)
+   body.position.y=0;body.rotation.set(0,0,0)
+   for(let i=0;i<wheels.length&&i<st.wheels.length;i++){
+    const wi=st.wheels[i],w=wheels[i]
+    w.pivot.position.y=s.r+(wi.suspensionRestLength-wi.suspensionLength)
+    w.pivot.rotation.y=wi.steering
+    w.wheel.rotation.z=-wi.rotation
+   }
+  },
+  update(dt,v,steer,acc,siren,t,bump=0,lateral=0){
+   if(!phys){
+    for(let {wheel,pivot,front} of wheels){
+     wheel.rotateZ(-v*dt/r)
+     if(front)pivot.rotation.y=steer
+    }
+    if(pedals)pedals.rotation.x-=v*dt*2.7
+    const speed=Math.min(Math.abs(v),22)
+    if(bump&&speed>.6&&Math.random()<dt*speed*1.1){
+     const kick=bump*speed*.012
+     heave.v+=(Math.random()-.3)*kick*2;pitch.v+=(Math.random()-.5)*kick
+    }
+    spring(heave,0,dt,hz,.22,.04)
+    spring(pitch,clamp(acc*.002,-.065,.065),dt,hz*.9,.30,.09)
+    spring(roll,clamp(v*v*Math.tan(steer)/base/9.81,-.47,.47),dt,2.6,.85,.47)
+    body.position.y=heave.x;body.rotation.x=pitch.x;body.rotation.z=roll.x
+   }
+   beacons.forEach((b,i)=>b.color.setScalar(.22).multiply(new T.Color(i?0xff2416:0x1a8cff)).multiplyScalar(siren&&Math.floor(t*6)%2===i?9.5:1))
   }
-  if(pedals)pedals.rotation.x-=v*dt*2.7
-  const speed=Math.min(Math.abs(v),22)
-  if(bump&&speed>.6&&Math.random()<dt*speed*1.1){
-   const kick=bump*speed*(bike?.012:name==='Sports Car'?.022:.044)
-   heave.v+=(Math.random()-.3)*kick*2;pitch.v+=(Math.random()-.5)*kick;roll.v+=(Math.random()-.5)*kick*(bike?0:1.1)
-  }
-  spring(heave,0,dt,hz,.22,bike?.04:.10)
-  spring(pitch,clamp(acc*(bike?.002:name==='Sports Car'?.004:.0075),-.065,.065),dt,hz*.9,.30,.09)
-  spring(roll,bike?clamp(v*v*Math.tan(steer)/base/9.81,-.47,.47):clamp(-lateral*(name==='Sports Car'?.006:.009),-.10,.10),dt,bike?2.6:hz*.85,bike?.85:.28,bike?.47:.12)
-  body.position.y=heave.x;body.rotation.x=pitch.x;body.rotation.z=roll.x
-  beacons.forEach((b,i)=>b.color.setScalar(.22).multiply(new T.Color(i?0xff2416:0x1a8cff)).multiplyScalar(siren&&Math.floor(t*6)%2===i?9.5:1))
- }}
+ }
 }

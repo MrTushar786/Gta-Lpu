@@ -22,8 +22,8 @@ export const PRESETS={
  },
  balanced:{
   label:'Balanced (Reflections)',
-  note:'Live wet-road reflections · 1024 shadow · DRS 0.55–0.90×',
-  minScale:.55,maxScale:.90,startScale:.70,
+  note:'Live wet-road reflections · 1024 shadow · DRS 0.55–0.95×',
+  minScale:.55,maxScale:.95,startScale:.75,
   shadows:true,shadowSize:1024,shadowSpan:42,
   mirror:true,post:false,grass:true,detail:true,
   cullDist:265,floraDist:240,contactOpacity:.44,poolOpacity:.24,

@@ -4,6 +4,7 @@ import {surfaceState} from './materials'
 import {createGrass} from './flora'
 import {createPost,createDust,createTracks,reflect,beamLight} from './fx'
 import {createPerfManager,PRESETS,PRESET_ORDER} from './perf'
+import {tryEnhanceVehicle,tryEnhanceCharacter} from './assets-loader'
 import {campus,fixed,places,gates,roads,trees,lampSpots,free,height,makeCampus,walls,polygons,blocked,onRoad,angle,local,origin,mapArt,surfaceAt,flora} from './world'
 import {student,leader,leaders,nameTag,vehicle,specs,torqueAt} from './models'
 import * as rooms from './rooms'
@@ -11,9 +12,9 @@ const icons={sun:'<circle cx="12" cy="12" r="5" fill="currentColor"/><path d="M1
 const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+icons[k]+'</svg>'
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
 const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0},held={},rides=[],crowd=[]
-let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true
+let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',audio,motor,gain,sound=true
-let data={xp:0,stamps:[],club:'',best:0,fx:true,quality:'perf',hero:'ashok',outfit:{}}
+let data={xp:0,stamps:[],club:'',best:0,fx:true,quality:'balanced',hero:'ashok',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
@@ -23,7 +24,7 @@ const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:
 const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
 const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),bufferSize=new T.Vector2()
 try{Object.assign(data,JSON.parse(localStorage.getItem('LPU.v1')))}catch{}
-if(!PRESETS[data.quality])data.quality='perf'
+if(!PRESETS[data.quality])data.quality='balanced'
 if(!leaders[data.hero])data.hero='ashok'
 data.outfit||={}
 const save=()=>{try{localStorage.setItem('LPU.v1',JSON.stringify(data))}catch{}}
@@ -250,20 +251,20 @@ function travel(p){
  if(indoor)exitRoom()
  if(vehicleNow)park()
  trip=null;follow=null;reset();close()
- Object.assign(P,{x:p.x,z:p.z,yaw:p.dir})
+ Object.assign(P,{x:p.x,z:p.z,yaw:p.dir});camYaw=lastSetYaw=p.dir
  regroup()
  toast(p.name+'   ·   '+p.info)
 }
 function enter(p){
  reset();close();indoor=p;campus.visible=false;rooms.enterRoom(p)
- Object.assign(P,{x:0,z:rooms.spawn,yaw:0,pitch:-.136})
+ Object.assign(P,{x:0,z:rooms.spawn,yaw:0,pitch:-.136});camYaw=lastSetYaw=0
  regroup()
  toast(p.info+'   ·   E for activity')
 }
 function exitRoom(){
  if(!indoor)return
  rooms.leaveRoom();campus.visible=true;reset();close()
- Object.assign(P,{x:indoor.x,z:indoor.z,yaw:indoor.dir});indoor=null
+ Object.assign(P,{x:indoor.x,z:indoor.z,yaw:indoor.dir});camYaw=lastSetYaw=indoor.dir;indoor=null
  regroup()
 }
 function park(){
@@ -329,6 +330,7 @@ function drive(v,summon=false){
   if(!found){toast('Move closer to a road');return}
  }
  reset();vehicleNow=v;Object.assign(P,{x:v.x,z:v.z,yaw:v.angle,pitch:chasePitch(v)})
+ v.phys?.setPose(v.x,v.z,v.angle);camYaw=lastSetYaw=v.angle
  close();toast(v.name+'   ·   Space to brake   ·   Shift to drift   ·   E to exit')
 }
 function vehicles(){
@@ -482,7 +484,8 @@ $('view').onpointermove=e=>{
  if(!drag)return
  if(downPos&&Math.hypot(e.clientX-downPos[0],e.clientY-downPos[1])>6)pointerMoved=true
  let d=(e.clientX-drag[0])*.005
- if(vehicleNow)look-=d;else P.yaw-=d
+ if(vehicleNow)look-=d
+ else camYaw-=d
  P.pitchTarget=null;P.pitch=clamp(P.pitch-(e.clientY-drag[1])*.004,-.8,.63)
  drag=[e.clientX,e.clientY]
 }
@@ -533,8 +536,10 @@ function simulate(dt){
  if(P.hp<100&&t-P.lastHit>5)P.hp=Math.min(100,P.hp+dt*12)
  if(held.w||held.a||held.s||held.d)viewing=false
  if(!viewing)reveal=Math.max(0,reveal-dt*1.18)
+ // Sync camera orbit if external script/teleport changed P.yaw
+ if(Math.abs(P.yaw-lastSetYaw)>1e-4){camYaw=P.yaw;lastSetYaw=P.yaw}
  const throttle=(held.w?1:0)-(held.s?1:0),turn=(held.a?1:0)-(held.d?1:0),v=vehicleNow
- let acc=0,yawRate=0,surface
+ let acc=0,yawRate=0,surface,steppedByPhys=false
  if(v){
   const s=v.s,drift=held.shift&&Math.abs(P.v)>3
   const speedRatio=clamp(Math.abs(P.v)/Math.max(12,s.v),0,1)
@@ -571,26 +576,74 @@ function simulate(dt){
   const drag=.12+s.drag*P.v*P.v+(road?0:.045*Math.abs(P.v))+(drift?.65:0)
   acc=brake?(Math.abs(P.v)>.05?-Math.sign(P.v)*s.brake:0):dir*activeThrottle*s.acc*tMult*gearBoost
   P.longG=damp(P.longG,acc/9.81,8,dt)
-  const next=P.v+dt*acc
-  P.v=brake&&(Math.abs(P.v)<=.05||P.v*next<=0)?0:Math.sign(next)*clamp(Math.abs(next)-drag*dt,0,next<0?12:s.v)
-  const lateral=(road?9.6:6.9)/Math.max(1,Math.abs(P.v)*.62)
-  // Trail-braking weight transfer slightly sharpens turn-in under braking
-  const weightTransfer=brake?1.12:1
-  yawRate=clamp(Math.tan(P.steer)*P.v/s.base,-lateral,lateral)*(drift?1.72:weightTransfer)
-  const turned=yawRate*dt,c=cos(turned),n=sin(turned)
-  P.yaw+=turned
-  // momentum keeps its direction while the body turns, until the tyres pull it back into line
-  ;[P.v,P.lat]=[P.v*c-P.lat*n,P.v*n+P.lat*c]
-  P.lat*=Math.exp(-(drift?1.1:surfaces[surface].grip)*dt)
-  P.slip=damp(P.slip,Math.atan2(P.lat,Math.max(4,Math.abs(P.v))),5,dt)
-  if(!drag)look=damp(look,0,Math.abs(P.v)>.8?3:0,dt)
+
+  if(v.phys){
+   // REAL 3D rigidbody cannon-es RaycastVehicle step!
+   const prevX=P.x,prevZ=P.z
+   const sGrip=road?1:(surface==='hard'?.92:surface==='grass'?.68:.62)
+   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake})
+   const st=v.phys.getState()
+   // Verify campus building collision & bounce chassis realistically
+   const clear=ok(st.x,st.z)
+   if(clear){
+    P.x=st.x;P.z=st.z;P.yaw=st.yaw;P.v=st.vFwd;P.lat=st.vLat
+   }else{
+    if(Math.abs(st.vFwd)>2)ping(82)
+    v.phys.stopAt(prevX,prevZ,.22)
+    P.x=prevX;P.z=prevZ;P.v=st.vFwd*-.22;P.lat=st.vLat*-.22
+   }
+   P.slip=damp(P.slip,Math.atan2(P.lat,Math.max(4,Math.abs(P.v))),6,dt)
+   v.syncPhys(v.phys.getState())
+   yawRate=(st.yaw-camYaw)*0
+   camYaw=P.yaw;lastSetYaw=P.yaw;steppedByPhys=true
+   if(!drag)look=damp(look,0,Math.abs(P.v)>.8?3.2:0,dt)
+  }else{
+   const next=P.v+dt*acc
+   P.v=brake&&(Math.abs(P.v)<=.05||P.v*next<=0)?0:Math.sign(next)*clamp(Math.abs(next)-drag*dt,0,next<0?12:s.v)
+   const lateral=(road?9.6:6.9)/Math.max(1,Math.abs(P.v)*.62)
+   const weightTransfer=brake?1.12:1
+   yawRate=clamp(Math.tan(P.steer)*P.v/s.base,-lateral,lateral)*(drift?1.72:weightTransfer)
+   const turned=yawRate*dt,c=cos(turned),n=sin(turned)
+   P.yaw+=turned;camYaw=P.yaw;lastSetYaw=P.yaw
+   ;[P.v,P.lat]=[P.v*c-P.lat*n,P.v*n+P.lat*c]
+   P.lat*=Math.exp(-(drift?1.1:surfaces[surface].grip)*dt)
+   P.slip=damp(P.slip,Math.atan2(P.lat,Math.max(4,Math.abs(P.v))),5,dt)
+   if(!drag)look=damp(look,0,Math.abs(P.v)>.8?3:0,dt)
+  }
  }else if(!ballShot){
-  P.yaw+=turn*dt*2.31
-  if(!indoor&&!fp&&!drag&&P.pitch===.145&&throttle)P.pitchTarget=-.09
+  // TRUE GTA-STYLE CAMERA-RELATIVE 360° MOVEMENT ON FOOT!
+  const strafe=(held.d?1:0)-(held.a?1:0)
+  const fwdX=-sin(camYaw),fwdZ=-cos(camYaw)
+  const rgtX=cos(camYaw),rgtZ=-sin(camYaw)
+  let mx=fwdX*throttle+rgtX*strafe
+  let mz=fwdZ*throttle+rgtZ*strafe
+  const mLen=Math.hypot(mx,mz)
+  const maxWalk=swim?2.35:held.shift||run?6.8:3.65
+  if(mLen>.01){
+   mx/=mLen;mz/=mLen
+   const wantYaw=Math.atan2(-mx,-mz)
+   const diff=Math.atan2(sin(wantYaw-P.yaw),cos(wantYaw-P.yaw))
+   P.yaw+=diff*(1-Math.exp(-13*dt))
+   lastSetYaw=P.yaw
+   if(!indoor&&!fp&&!drag&&P.pitch===.145)P.pitchTarget=-.09
+   P.v=damp(P.v,maxWalk,14,dt)
+   const X=P.x+mx*P.v*dt,Z=P.z+mz*P.v*dt
+   if(ok(X,Z)){P.x=X;P.z=Z}
+   else if(ok(P.x,Z))P.z=Z
+   else if(ok(X,P.z))P.x=X
+  }else{
+   P.v=damp(P.v,0,14,dt)
+  }
   if(P.pitchTarget!=null&&!drag&&!fp&&!indoor)P.pitch=damp(P.pitch,P.pitchTarget,2.4,dt)
-  P.v=damp(P.v,throttle*(swim?2.35:held.shift||run?6.8:3.48),12,dt)
+  steppedByPhys=true
  }else P.v=0
- const X=P.x-(sin(P.yaw)*P.v-cos(P.yaw)*P.lat)*dt,Z=P.z-(cos(P.yaw)*P.v+sin(P.yaw)*P.lat)*dt
+ if(!steppedByPhys){
+  const X=P.x-(sin(P.yaw)*P.v-cos(P.yaw)*P.lat)*dt,Z=P.z-(cos(P.yaw)*P.v+sin(P.yaw)*P.lat)*dt
+  if(ok(X,Z)){P.x=X;P.z=Z}
+  else if(v){if(Math.abs(P.v)>2)ping(82);P.v*=-.18;P.lat*=-.18}
+  else if(ok(P.x,Z))P.z=Z
+  else if(ok(X,P.z))P.x=X
+ }
  function ok(x,z){
   if(indoor)return rooms.canWalk(x,z)
   if(!free(x,z,v?v.s.hit:.33,!!v))return false
@@ -600,10 +653,6 @@ function simulate(dt){
   }
   return height(x,z)-P.y<.65
  }
- if(ok(X,Z)){P.x=X;P.z=Z}
- else if(v){if(Math.abs(P.v)>2)ping(82);P.v*=-.18;P.lat*=-.18}
- else if(ok(P.x,Z))P.z=Z
- else if(ok(X,P.z))P.x=X
  swim=indoor?.type==='swim'&&Math.abs(P.x)<8&&Math.abs(P.z)<12.5
  if(lap&&swim&&P.z<=-12.15){lap=0;award('Swim 25 m',30)}
  if(!swim)lap=0
@@ -615,7 +664,7 @@ function simulate(dt){
  if(!v&&Math.floor(before/pi)!==Math.floor(P.walk/pi))ping(swim?220:96,.09,.024,'triangle')
  if(v){
   Object.assign(v,{x:P.x,z:P.z,angle:P.yaw})
-  v.root.position.set(P.x,.058,P.z);v.root.rotation.y=P.yaw
+  if(!v.phys){v.root.position.set(P.x,.058,P.z);v.root.rotation.y=P.yaw}
   v.update(dt,P.v,P.steer,acc,siren,t,surfaces[surface].bump,P.v*yawRate)
   spray(v,dt,surface)
  }
@@ -724,7 +773,7 @@ function graphics(){
    if(idx>=0){const p=lampSpots[idx];streetLights[i].position.set(p[0],p[1],p[2]);streetLights[i].intensity=42*dark}else streetLights[i].intensity=0
   }
  }else for(let i=0;i<3;i++)streetLights[i].intensity=0
- const a=P.yaw+look-(v?P.slip*.7:0),bounce=v?v.body.position.y:0
+ const a=(v?P.yaw+look-P.slip*.7:camYaw),bounce=v&&!v.phys?v.body.position.y:0
  const x=P.x-(cart?.27:0)*cos(P.yaw)+(cart?.14:bike?.13:0)*sin(P.yaw)
  const z=P.z+(cart?.27:0)*sin(P.yaw)+(cart?.14:bike?.13:0)*cos(P.yaw)
  player.root.position.set(x,P.y+.055+bounce,z);player.root.rotation.y=P.yaw
@@ -892,6 +941,9 @@ async function boot(){
   vehicle(campus,'Sedan',846,892,pi/2),
   vehicle(campus,'Campus Bus',960,440,pi)
  )
+ // Optionally upgrade procedural meshes to real .glb models placed in assets/models/ (http(s) only)
+ for(const r of rides)tryEnhanceVehicle(r)
+ tryEnhanceCharacter(data.hero,1.9).then(g=>{if(g&&player){player.root.children.forEach(c=>c.visible=false);player.root.add(g.root)}})
  for(let i=0;i<36;i++){
   const palette=[0x2c567d,0xbb4e35,0xebe4d4,0x2e423d,0x6e3a52,0xc77d24,0x1f252d,0x496d38]
   const c=student(campus,palette[i%palette.length],i%6)

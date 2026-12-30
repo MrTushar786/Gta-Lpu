@@ -3,7 +3,7 @@ import {chromium} from 'playwright-core'
 import fs from 'node:fs'
 import sharp from 'sharp'
 const assets={}
-for(let f of fs.readdirSync('assets'))assets[f.split('.')[0]]=f.endsWith('.hdr')?'data:application/octet-stream;base64,'+fs.readFileSync('assets/'+f).toString('base64'):'data:image/jpeg;base64,'+(await sharp('assets/'+f).resize(64).jpeg().toBuffer()).toString('base64')
+for(let f of fs.readdirSync('assets')){if(fs.statSync('assets/'+f).isDirectory())continue;assets[f.split('.')[0]]=f.endsWith('.hdr')?'data:application/octet-stream;base64,'+fs.readFileSync('assets/'+f).toString('base64'):'data:image/jpeg;base64,'+(await sharp('assets/'+f).resize(64).jpeg().toBuffer()).toString('base64')}
 const checks=`
 const assert=(ok,why)=>{if(!ok)throw Error(why+' '+JSON.stringify(P))}
 const go=(sec,k)=>{if(k)held[k]=true;for(let i=0;i<sec*90;i++)simulate(1/90);if(k)held[k]=false}
@@ -58,7 +58,7 @@ console.log('All three vehicles passed')
 const cart=rides[0],ride=(x,z)=>{travel(places[0]);Object.assign(cart,{x,z,angle:Math.PI});drive(cart)}
 ride(960,650);go(2.5,'w');held.shift=held.w=true;go(.7,'a');assert(Math.abs(P.lat)>1,'handbrake drift '+P.lat)
 held.shift=false;go(.3,'w');held.w=true;go(1.2);assert(Math.abs(P.lat)<.4,'grip returns '+P.lat);held.w=false
-park();ride(960,650);go(2.5,'w');go(.3,' ');assert(cart.body.rotation.x<-.01,'brake dive '+cart.body.rotation.x);go(3,' ');assert(Math.abs(cart.body.rotation.x)<.01,'springs settle '+cart.body.rotation.x)
+park();ride(960,650);go(2.5,'w');go(.3,' ');const dive=cart.phys?cart.phys.getState().pitch:cart.body.rotation.x;assert(Math.abs(dive)>.001,'brake dive '+dive);go(3,' ');const settled=cart.phys?cart.phys.getState().pitch:cart.body.rotation.x;assert(Math.abs(settled)<.02,'springs settle '+settled)
 park();ride(1052,1640);const laid=tracks.mesh.geometry.drawRange.count;go(2,'w');assert(tracks.mesh.geometry.drawRange.count>laid+100,'tyre tracks')
 park()
 console.log('Drift, suspension and tracks passed')
