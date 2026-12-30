@@ -62,6 +62,24 @@ park();ride(960,650);go(2.5,'w');go(.3,' ');const dive=cart.phys?cart.phys.getSt
 park();ride(1052,1640);const laid=tracks.mesh.geometry.drawRange.count;go(2,'w');assert(tracks.mesh.geometry.drawRange.count>laid+100,'tyre tracks')
 park()
 console.log('Drift, suspension and tracks passed')
+startSprint()
+assert(race.index===0&&vehicleNow.name==='Sports Car','sprint start')
+go(.3)
+assert(!race.started,'timer should wait for acceleration')
+for(const {x,z} of course){
+ let steps=0
+ while(++steps<3000&&Math.hypot(P.x-x,P.z-z)>3){
+  const d=Math.atan2(P.x-x,P.z-z)-P.yaw
+  const steer=Math.atan2(Math.sin(d),Math.cos(d))
+  held.a=steer>.06;held.d=steer<-.06
+  go(.011,Math.abs(P.v)<7?'w':'b')
+ }
+ held.a=held.d=false
+ assert(steps<3000,'sprint gate '+x+','+z)
+}
+assert(!race&&data.best>0&&data.stamps.includes('Campus sprint'),'finish sprint')
+console.log('Campus sprint passed',data.best)
+park()
 travel(places[0]);[P.x,P.z]=local(9.12,-14.02);P.yaw=angle-.425;go(3.35,'w');P.yaw=angle;go(4.4,'w');assert(P.y>7,'theatre stairs')
 window.result='pass'
 `

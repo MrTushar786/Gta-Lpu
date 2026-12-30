@@ -7,6 +7,9 @@ import {surfaceState} from './materials'
 const model=new T.Matrix4(),view=new T.Matrix4(),frustum=new T.Frustum()
 const instance=new T.Matrix4(),bounds=new T.Sphere(),color=new T.Color(),light=new T.Vector3()
 const lowSphere=new T.SphereGeometry(.5,6,4),box=new T.BoxGeometry()
+const lowTube=new T.TorusGeometry(1,.055,4,12)
+const lastView=new T.Matrix4()
+let background,staticDepth,lightKey
 const textures=new WeakMap()
 const buffer=document.createElement('canvas')
 const output=buffer.getContext('2d',{alpha:false})
@@ -98,8 +101,10 @@ function draw(o,camera,range){
   const dist=bounds.center.distanceTo(camera.position)
   if(dist>range+bounds.radius||bounds.radius*focal<dist*1.4)continue
   let shape=geo
-  if(geo.type==='RoundedBoxGeometry'&&dist>6)shape=box
-  if(geo.type==='SphereGeometry'&&geo.parameters.radius===.5&&dist>4)shape=lowSphere
+  const type=geo.userData.primitive||geo.type
+  if(type==='RoundedBoxGeometry'&&dist>6)shape=box
+  if(type==='SphereGeometry'&&(geo.userData.radius??geo.parameters?.radius)===.5&&dist>4)shape=lowSphere
+  if(type==='TorusGeometry'&&dist>25&&geo.userData.radius===1)shape=lowTube
   const pos=shape.attributes.position,uv=shape.attributes.uv,idx=shape.index?.array
   if(pos.count*5+10>verts.length)verts=new Float32Array(pos.count*5+10)
   view.multiplyMatrices(camera.matrixWorldInverse,model)
@@ -138,24 +143,39 @@ function draw(o,camera,range){
   }
  }
 }
-export function software3D(canvas,scene,camera,range,width,height){
+export function software3D(canvas,scene,camera,range,width,height,fixed){
  if(W!==width||H!==height){
   W=buffer.width=width;H=buffer.height=height
   ctx=canvas.getContext('2d',{alpha:false})
   frame=ctx.createImageData(W,H);pixels=new Uint32Array(frame.data.buffer)
   depth=new Float32Array(W*H)
+  background=new Uint32Array(W*H);staticDepth=new Float32Array(W*H)
+  lightKey=null
  }
  scene.updateMatrixWorld();camera.updateMatrixWorld()
  focal=H*.5*camera.projectionMatrix.elements[5]
  frustum.setFromProjectionMatrix(view.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
  light.copy(sunDir).transformDirection(camera.matrixWorldInverse)
- depth.fill(0)
  const night=atmos.night,gold=atmos.gold
- for(let y=0;y<H;y++){
-  const h=Math.min(1,y/H*2)
-  pixels.fill(rgb((95+135*h)*(1-night*.92),(158+59*h-gold*h*32)*(1-night*.87),(218-gold*h*68)*(1-night*.76)),y*W,(y+1)*W)
+ // Reuse static colour and depth only when the projected scene is unchanged.
+ // Animated meshes still depth-test against the cached buildings each frame.
+ const key=Math.round(night*32)+':'+Math.round(gold*32)+':'+Math.round(sunDir.x*64)
+ const outdoor=fixed.parent.visible
+ if(outdoor&&lightKey===key&&lastView.equals(view)){
+  pixels.set(background);depth.set(staticDepth)
+ }else{
+  depth.fill(0)
+  for(let y=0;y<H;y++){
+   const h=Math.min(1,y/H*2)
+   pixels.fill(rgb((95+135*h)*(1-night*.92),(158+59*h-gold*h*32)*(1-night*.87),(218-gold*h*68)*(1-night*.76)),y*W,(y+1)*W)
+  }
+  if(outdoor){
+   lastView.copy(view);lightKey=key
+   fixed.traverseVisible(o=>{if(o.isMesh)draw(o,camera,range)})
+   background.set(pixels);staticDepth.set(depth)
+  }else lightKey=null
  }
- scene.traverseVisible(o=>{if(o.isMesh)draw(o,camera,range)})
+ scene.traverseVisible(o=>{if(o.isMesh&&o.parent!==fixed)draw(o,camera,range)})
  output.putImageData(frame,0,0)
  ctx.drawImage(buffer,0,0,canvas.width,canvas.height)
 }

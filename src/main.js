@@ -3,39 +3,40 @@ import {software3D} from './software3d'
 import {T,instanceCrowd,scene,camera,renderer,gpuFallback,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
 import {surfaceState} from './materials'
 import {createGrass} from './flora'
-import {createPost,createUpscaler,createDust,createTracks,reflect,beamLight,inPuddle} from './fx'
+import {createPost,createDust,createTracks,reflect,beamLight,inPuddle} from './fx'
 import {createTraffic} from './traffic'
-import {createPerfManager,PRESETS,PRESET_ORDER,RESOLUTIONS,RES_ORDER} from './perf'
+import {createPerfManager} from './perf'
 import {tryEnhanceVehicle,tryEnhanceCharacter} from './assets-loader'
 import {createAudioEngine} from './audio'
 import {campus,fixed,places,gates,roads,trees,lampSpots,free,height,makeCampus,walls,polygons,blocked,onRoad,angle,local,origin,mapArt,surfaceAt,flora} from './world'
 import {student,leader,leaders,nameTag,vehicle,specs,torqueAt} from './models'
 import * as rooms from './rooms'
 import {hudState,loading,menu,controls,fail} from './interface'
-const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0,brakePedal:0,wetTires:0,impact:0},held={},rides=[],crowd=[]
-let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle,splashCd=0,traffic=null
+// Face the stair aisle to keep the central planters clear of the walking path.
+const startYaw=angle-.53
+const P={x:origin[0],z:origin[1],y:0,yaw:startYaw,pitch:.09,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0,brakePedal:0,wetTires:0,impact:0},held={},rides=[],crowd=[]
+let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=startYaw,lastSetYaw=startYaw,splashCd=0,traffic=null
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',sound=true
 const sfx=createAudioEngine()
-let data={xp:0,stamps:[],club:'',best:0,quality:'balanced',resolution:'4k',vsr4k:true,resDefault:0,mirror:null,hero:'ashok',outfit:{}}
+let data={xp:0,stamps:[],club:'',best:0,hero:'arjun',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
-let updateCrowd,post,upscale,dust,tracks,grass,partner
+let updateCrowd,post,dust,tracks,grass,partner
 // the other main character walks beside you, following your own footsteps round corners
 const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:0,fov:62,y:2.4,at:0}
-const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
+const otherHero=()=>({arjun:'meera',meera:'arjun',ashok:'rashmi',rashmi:'ashok'})[data.hero]
 const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),introPos=new T.Vector3()
 let reflectList=null
+const course=[[960,700],[958,757],[948,793],[935,825],[922,853],[907,873],[890,881],[870,884],[839,889]]
+ .map(([x,z],i)=>({x,z,name:i===8?'Finish':'Gate '+(i+1)}))
+let race=null
+const destination=()=>race?course[race.index]:trip||follow
 try{
  const saved=JSON.parse(localStorage.getItem('LPU.v1'))
- if(saved){Object.assign(data,saved);if(!saved.resDefault){data.resolution='4k';data.vsr4k=true;data.resDefault=1}}
+ if(saved)for(const k of Object.keys(data))if(Object.hasOwn(saved,k))data[k]=saved[k]
 }catch{}
-if(!PRESETS[data.quality])data.quality='balanced'
-if(!RESOLUTIONS[data.resolution])data.resolution='4k'
-data.vsr4k=data.resolution==='4k'
-if(!data.resDefault)data.resDefault=1
-if(data.mirror===undefined)data.mirror=null
-if(!leaders[data.hero])data.hero='ashok'
+if(!Object.hasOwn(leaders,data.hero))data.hero='arjun'
 data.outfit||={}
 const save=()=>{try{localStorage.setItem('LPU.v1',JSON.stringify(data))}catch{}}
 const dist=(a,b=P)=>Math.hypot(a.x-b.x,a.z-b.z)
@@ -128,40 +129,21 @@ function viewpoints(){
  }))
 }
 function endView(){postcard=null;hudState.patch({view:false,toast:null});toastUntil=0}
-function resolutionMenu(){
- const info=renderer
-  ?'Pick your output resolution. 4K UHD is selected by default and keeps internal 3D rendering balanced for smooth FPS.'
-  :'4K UHD is selected as default. Your browser currently disabled WebGL2 (Software 3D mode) — enable Graphics Acceleration in browser settings & relaunch (or open Play LPU 3D.cmd) for true GPU 4K.'
- panel('Resolution',info)
- for(const k of RES_ORDER)opt(RESOLUTIONS[k].label,RESOLUTIONS[k].note,()=>{
-  data.resolution=k;data.vsr4k=k==='4k';perf?.setResolution(k);save();close();toast('Resolution: '+RESOLUTIONS[k].short)
- },data.resolution===k?'active':'')
-}
 function pause(){
  panel('Campus Life',data.xp+' XP   ·   '+data.stamps.length+' achievements   ·   '+(data.club||'No club yet'))
  opt('Resume','Esc',close)
- opt('Character',leaders[data.hero].short+'  ·  switch to '+leaders[otherHero()].short,()=>{close();swapHero()})
+ if(!trip&&!indoor)opt(race?'Restart campus sprint':'Campus sprint',data.best?'Best '+data.best.toFixed(2)+' s':'Sports car · 9 gates',startSprint,'raceCard')
+ if(race)opt('End sprint','Keep driving',()=>{race=null;close()})
+ opt('Character',leaders[data.hero].short,()=>{
+  panel('Choose your character','Switch companions with T. Change colours at Uni Mall.')
+  for(const [id,entry] of Object.entries(leaders))opt(entry.name,entry.role,()=>{close();swapHero(id)},id===data.hero?'active':'')
+ })
  opt('Campus views','F',viewpoints)
  opt('Campus map','M',mapScreen)
  opt('Controls & activities','?',help)
  opt('Campus record','XP',record)
- opt('Resolution',RESOLUTIONS[data.resolution].label,resolutionMenu)
- opt('Graphics & FPS',PRESETS[data.quality].label,()=>{
-  const desc=renderer
-   ?'Targets 120 FPS (auto-locks 60 FPS on 60 Hz displays). 4K UHD is selected by default via Bicubic FSR 4K.'
-   :'Software 3D active because WebGL2 is turned off in this browser. Turn on Graphics Acceleration in chrome://settings/system & relaunch (or open Play LPU 3D.cmd) for true GPU 4K.'
-  panel('Graphics & FPS',desc)
-  opt('Resolution',RESOLUTIONS[data.resolution].label,resolutionMenu,data.resolution==='4k'?'active':'')
-  for(const k of PRESET_ORDER)opt(PRESETS[k].label,PRESETS[k].note,()=>{
-   data.quality=k;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
-  },data.quality===k?'active':'')
-  const mirNow=perf?perf.mirror:PRESETS[data.quality].mirror
-  if(renderer)opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 120 FPS)',()=>{
-   data.mirror=!mirNow;perf?.setMirror(data.mirror);save();close();toast('Live reflections: '+(data.mirror?'On':'Fast IBL'))
-  },mirNow?'active':'')
- })
  opt('Change time','Morning / Noon / Sunset / Night',()=>{panel('Time of day');['Morning','Noon','Sunset','Night'].forEach((n,i)=>opt(n,'',()=>{clock=[7.2,12,17.17,21][i];close()}))})
- opt('Return to theatre','Reset position',()=>{travel(places[0]);P.x=origin[0];P.z=origin[1];reveal=1;viewing=true})
+ opt('Return to theatre','Reset position',()=>{travel(places[0]);P.x=origin[0];P.z=origin[1];P.yaw=camYaw=lastSetYaw=startYaw;reveal=1;viewing=true})
 }
 function record(){
  panel('Campus record','Complete activities to earn XP. First visits that earn a stamp give you a 10 XP bonus. Your progress saves on this device.')
@@ -209,7 +191,13 @@ function drawMap(canvas,big=false){
  }
  chart||=campusChart()
  g.drawImage(chart,MAP.x,MAP.z,MAP.w,MAP.h)
- const dest=trip||follow
+ const dest=destination()
+ if(race){
+  g.strokeStyle='#ffac37';g.lineWidth=big?4:1.8;g.beginPath()
+  g.moveTo(P.x,P.z)
+  for(let i=race.index;i<course.length;i++)g.lineTo(course[i].x,course[i].z)
+  g.stroke()
+ }
  if(dest){
   g.setLineDash([7,5]);g.strokeStyle='#ff8a1c';g.lineWidth=big?4:1.6;g.beginPath();g.moveTo(pos.x,pos.z);g.lineTo(dest.x,dest.z);g.stroke();g.setLineDash([])
  }
@@ -224,7 +212,7 @@ function drawMap(canvas,big=false){
   dot(mark.x,mark.z,big?14:3.6,'#14232c');dot(mark.x,mark.z,big?10:2.6,'#ff8a1c')
   if(big)text(mark.name,clamp(mark.x,MAP.x+150,MAP.x+MAP.w-150),mark.z-31,28,'#ffc36b')
  }
- for(let r of rides)if(r!==vehicleNow)dot(r.x,r.z,big?4:1.7,'#70ece2')
+ if(!race)for(let r of rides)if(r!==vehicleNow)dot(r.x,r.z,big?4:1.7,'#70ece2')
  g.save();g.translate(pos.x,pos.z);g.rotate(-P.yaw)
  let n=big?19:6
  g.beginPath();g.moveTo(0,-n);g.lineTo(n*.73,n);g.lineTo(0,n*.52);g.lineTo(-n*.73,n);g.closePath()
@@ -253,6 +241,7 @@ function mapScreen(p=trip||follow||places[0]){
 }
 
 function reset(){
+ race=null
  reveal=0;viewing=false
  Object.assign(P,{v:0,lat:0,slip:0,steer:0,y:0,vy:0,pitch:.145,pitchTarget:null,gear:1,rpm:800,shiftT:0,shiftCd:0,longG:0,brakePedal:0});look=0;fp=false;swim=false;lap=0;ballShot=null;tracks.lift()
 }
@@ -319,8 +308,8 @@ function accompany(dt){
  companion.v=damp(companion.v,speed,10,dt);companion.walk+=dt*companion.v*2.4
  companion.y=damp(companion.y,indoor?0:height(companion.x,companion.z),14,dt)
 }
-function swapHero(){
- data.hero=otherHero();save();changePlayer();toast('You are now '+leaders[data.hero].name)
+function swapHero(id=otherHero()){
+ data.hero=id;save();changePlayer();toast('You are now '+leaders[data.hero].name)
 }
 // the ambulance is tall, so its camera sits higher to see the road and headlight beam past it
 const chasePitch=v=>v.name==='Ambulance'||v.name==='Campus Bus'?-.26:v.name==='SUV'?-.20:-.16
@@ -346,8 +335,33 @@ function drive(v,summon=false){
 function vehicles(){
  if(indoor){toast('Leave the building to use vehicles');return}
  panel('Vehicles ('+rides.length+')','Choose any car, bike, shuttle or bus to bring it right to you.')
+ if(!trip)opt('Campus sprint','9 gates to Uni Mall',startSprint,'raceCard')
  rides.forEach(v=>opt(v.name,specs[v.name].note,()=>drive(v,true)))
  if(vehicleNow)opt('Walk','E',()=>{park();close()})
+}
+function startSprint(){
+ if(vehicleNow)park()
+ const car=rides.find(r=>r.name==='Sports Car')
+ Object.assign(car,{x:960,z:650,angle:pi})
+ drive(car)
+ follow=null
+ race={index:0,elapsed:0,started:false}
+ toast('W to start · Drive through the amber gates')
+}
+function advanceSprint(dt){
+ if(!race)return
+ if(!race.started&&Math.abs(P.v)<.3)return
+ race.started=true
+ race.elapsed+=dt
+ if(dist(course[race.index])>6)return
+ ping(560+race.index*62,.12)
+ if(++race.index<course.length)return
+ const time=race.elapsed
+ race=null
+ const record=!data.best||time<data.best
+ if(record)data.best=time
+ award('Campus sprint',35)
+ toast((record?'Personal best':'Finish')+' · '+time.toFixed(2)+' s · Best '+data.best.toFixed(2)+' s')
 }
 const quizzes=[
  ['A 2 kg ball accelerates at 3 m/s². What is the net force?',['5 N','6 N','1.5 N'],1],
@@ -364,7 +378,7 @@ function activity(p){
   panel('Student clubs','Choose a club for your student profile.')
   for(let n of ['Photography','Robotics','Debate','Bhangra'])opt(n,data.club===n?'Joined':'Join',()=>{data.club=n;close();award('Join a club')})
  }else if(type==='mall'){
-  panel(p.name,'Pick a new '+(data.hero==='ashok'?'jacket':'saree')+' colour at the campus store.')
+  panel(p.name,'Pick a new '+(data.hero==='rashmi'?'saree':'jacket')+' colour at the campus store.')
   for(let [n,c] of [['Signature',leaders[data.hero].look],['Verto orange',0xd9661a],['Indigo',0x274496],['Forest',0x296e58]])opt(n,'Try on',()=>{data.outfit[data.hero]=c;changePlayer();close();award('Visit the mall')})
  }else if(type==='hospital'){
   panel('Ambulance dispatch','Drive to the marked pickup at Uni Mall and bring the passenger back to Uni Hospital. Use H to toggle the siren.')
@@ -448,7 +462,7 @@ function action(k){
  startAudio()
  if(k==='escape'){if(screen)close();else if(indoor)exitRoom();else pause();return}
  if(screen){if(challenge)challenge(k);else if(k==='m'||k==='v')close();return}
- if(k==='p'&&!indoor){travel(places[0]);P.x=origin[0];P.z=origin[1];reveal=1;viewing=true;return}
+ if(k==='p'&&!indoor){travel(places[0]);P.x=origin[0];P.z=origin[1];P.yaw=camYaw=lastSetYaw=startYaw;reveal=1;viewing=true;return}
  if('wasdcre '.includes(k))viewing=false
  if(k==='f'){viewpoints();return}
  if(k==='f2'){showPerf=!showPerf;return}
@@ -653,7 +667,7 @@ function simulate(dt){
    const diff=Math.atan2(sin(wantYaw-P.yaw),cos(wantYaw-P.yaw))
    P.yaw+=diff*(1-Math.exp(-13*dt))
    lastSetYaw=P.yaw
-   if(!indoor&&!fp&&!drag&&P.pitch===.145)P.pitchTarget=-.09
+   if(!indoor&&!fp&&!drag&&P.pitch===.145)P.pitchTarget=-.14
    P.v=damp(P.v,maxWalk,14,dt)
    const X=P.x+mx*P.v*dt,Z=P.z+mz*P.v*dt
    if(ok(X,Z)){P.x=X;P.z=Z}
@@ -677,7 +691,8 @@ function simulate(dt){
   if(!free(x,z,v?v.s.hit:.33,!!v))return false
   if(v){
    for(let i of [-1,1])if(!free(x+i*v.s.base*.49*sin(P.yaw),z+i*v.s.base*.49*cos(P.yaw),v.s.track*.56+.13,true))return false
-   return !rides.some(a=>a!==v&&Math.hypot(a.x-x,a.z-z)<a.s.hit+v.s.hit)
+   // Personal vehicles parked during free roam are off the course until the sprint ends.
+   return !!race||!rides.some(a=>a!==v&&Math.hypot(a.x-x,a.z-z)<a.s.hit+v.s.hit)
   }
   return height(x,z)-P.y<.65
  }
@@ -696,6 +711,7 @@ function simulate(dt){
   if(!v.phys){v.root.position.set(P.x,.058,P.z);v.root.rotation.y=P.yaw}
   v.update(dt,P.v,P.steer,acc,siren,t,surfaces[surface].bump,P.v*yawRate,brakingNow)
   spray(v,dt,surface)
+  advanceSprint(dt)
  }
  if(traffic){
   const darkT=clamp(Math.max((clock-17.35)/1.45,(6.95-clock)/1.1),0,1)
@@ -758,6 +774,13 @@ const strobeLight=new T.PointLight(0xff2014,0,22,1.8)
 scene.add(strobeLight)
 const bestLampIdx=new Int32Array(3),bestLampDist=new Float32Array(3)
 const marker=group(campus)
+const arch=group(campus)
+const gateLight=new T.MeshBasicMaterial({color:new T.Color(3,1.15,.04)})
+for(const side of [-1,1]){
+ box(arch,gateLight,side*4.4,2.1,0,.12,4.2,.18)
+ for(let n=0;n<3;n++)box(arch,gateLight,side*(4.4-n*.35),.11,0,.22,.06,1.4)
+}
+box(arch,gateLight,0,4.2,0,8.92,.12,.18)
 const beacon=new T.MeshBasicMaterial({color:0xff9b22,transparent:true,opacity:.92})
 ring(marker,beacon,0,.115,0,2.25,.072).rotation.x=pi/2
 const arrow=new T.Mesh(new T.ConeGeometry(.57,1,6),beacon)
@@ -765,7 +788,13 @@ arrow.rotation.z=pi;marker.add(arrow)
 let smoothRoll=0
 function graphics(){
  const v=vehicleNow,cart=v?.name==='E-cart',bike=v?.name==='Bicycle',van=v?.name==='Ambulance',bus=v?.name==='Campus Bus',closed=van||bus||v?.name==='Sports Car'||v?.name==='SUV'||v?.name==='Sedan'
- const dest=trip||follow
+ const dest=destination()
+ arch.visible=!!race
+ if(race){
+  const next=course[race.index+1]||dest,prev=course[race.index-1]||{x:960,z:650}
+  arch.position.set(dest.x,0,dest.z)
+  arch.rotation.y=Math.atan2(next.x-prev.x,next.z-prev.z)
+ }
  marker.visible=!!dest
  if(dest){
   marker.position.set(dest.x,0,dest.z)
@@ -809,7 +838,7 @@ function graphics(){
   }
  }else for(let i=0;i<3;i++)streetLights[i].intensity=0
  const speedNorm=v?clamp(Math.abs(P.v)/Math.max(15,v.s.v),0,1):0
- const a=(v?P.yaw+look+P.slip*.68+P.steer*speedNorm*.14:camYaw),bounce=v&&!v.phys?v.body.position.y:0
+ const a=(v?P.yaw+look+clamp(P.slip*.42,-.32,.32)+P.steer*speedNorm*.09:camYaw),bounce=v&&!v.phys?v.body.position.y:0
  const x=P.x-(cart?.27:0)*cos(P.yaw)+(cart?.14:bike?.13:0)*sin(P.yaw)
  const z=P.z+(cart?.27:0)*sin(P.yaw)+(cart?.14:bike?.13:0)*cos(P.yaw)
  player.root.position.set(x,P.y+.055+bounce,z);player.root.rotation.y=P.yaw
@@ -828,9 +857,8 @@ function graphics(){
   partner.pose(companion.walk,companion.v)
  }
  partner.tag.visible=!cart&&camera.position.distanceTo(partner.root.position)>3.2
- const qcfg=perf?perf.cfg:PRESETS.balanced
  const reach=perf.reach
- const crowdRange=qcfg.crowdDist||56
+ const crowdRange=28+42*reach
  for(let c of crowd){
   const dx=c.root.position.x-P.x,dz=c.root.position.z-P.z
   c.root.visible=!indoor&&(dx*dx+dz*dz)<crowdRange*crowdRange
@@ -868,9 +896,9 @@ function graphics(){
   (indoor&&blocks.some(b=>Y<b.h&&Math.abs(X-b.x)<b.w+.14&&Math.abs(Z-b.z)<b.d+.14))||
   (!indoor&&(blocked(X,Z,.16,Y)||height(X,Z)>Y-.14))){travel=d-.19;break}
  }
- chase.gap=travel<chase.gap?travel:damp(chase.gap,travel,3.5,beat);travel=chase.gap
+ chase.gap=travel<chase.gap?travel:damp(chase.gap,travel,6,beat);travel=chase.gap
  // Tactile gimbal camera: smooth over bumps, subtle high-speed aero rumble & impact snap
- const aeroVib=v&&!fp&&speedNorm>.58?Math.sin(t*44)*(speedNorm-.58)*.016:0
+ const aeroVib=v&&!fp&&speedNorm>.75?Math.sin(t*17)*(speedNorm-.75)*.008:0
  const sx=shake>0?(Math.random()-.5)*shake:0,sy=(shake>0?(Math.random()-.5)*shake:0)+aeroVib
  const wantCamY=Math.max(.38,eye-sin(P.pitch)*travel)
  chase.y=v&&!fp?damp(chase.y,wantCamY,11,beat):wantCamY
@@ -889,54 +917,53 @@ function graphics(){
   camera.rotation.set(P.pitch*(1-blend),view+(angle-view)*blend,0,'YXZ')
   if(blend>.7){player.root.visible=false;shadow.visible=false;partner.root.visible=false}
  }
- chase.fov=damp(chase.fov,62+(v?speedNorm*speedNorm*21:0),6,beat)
+ chase.fov=damp(chase.fov,62+(v?speedNorm*speedNorm*12:0),6,beat)
  camera.fov=blend>.99?views[0][6]:chase.fov+10*blend;camera.updateProjectionMatrix()
  if(postcard){
   const [name,X,Y,Z,yaw,pitch,fov]=postcard
   camera.position.set(X,Y,Z);camera.rotation.set(pitch,yaw,0,'YXZ')
   camera.fov=fov;camera.updateProjectionMatrix();player.root.visible=false;shadow.visible=false;partner.root.visible=false
-  light(X,Z,clock,indoor,t,!!renderer&&qcfg.post,qcfg.shadowSpan,!!renderer&&qcfg.shadows)
- }else light(P.x,P.z,clock,indoor,t,!!renderer&&qcfg.post,qcfg.shadowSpan,!!renderer&&qcfg.shadows)
+  light(X,Z,clock,indoor,t,!!renderer,42,!!renderer)
+ }else light(P.x,P.z,clock,indoor,t,!!renderer,42,!!renderer)
  if(!indoor){
-  const cull=postcard?620:qcfg.cullDist
+  const cull=postcard?620:150+115*reach
   for(let i=0;i<fixed.children.length;i++){
    const o=fixed.children[i],b=o.boundingSphere||o.geometry?.boundingSphere
    if(b)o.visible=b.center.distanceTo(camera.position)-b.radius<cull
   }
   for(let i=0;i<rides.length;i++){
    const r=rides[i]
-   r.root.visible=r===v||Math.hypot(r.x-camera.position.x,r.z-camera.position.z)<cull
+   r.root.visible=r===v||(!race&&Math.hypot(r.x-camera.position.x,r.z-camera.position.z)<cull)
   }
-  flora.update(camera.position,postcard?620:qcfg.floraDist,t,renderer?54*reach:-Infinity)
+  flora.update(camera.position,postcard?620:110+135*reach,t,renderer?48*reach:-Infinity)
  }else for(let i=0;i<rides.length;i++)rides[i].root.visible=false
- if(!indoor)updateCrowd(camera,perf.inH)
+ if(!indoor){
+  // Keep pedestrians immediately in front of the chase lens out of the shot.
+  for(const c of crowd){
+   if(!c.root.visible)continue
+   const p=c.root.position,eye=camera.position
+   if(Math.abs(p.y+1-eye.y)<2 && (p.x-eye.x)**2+(p.z-eye.z)**2<2.2**2)c.root.visible=false
+  }
+  updateCrowd(camera,perf.inH)
+ }
  if(!renderer){
-  software3D($('view'),scene,camera,postcard?420:128,perf.inW,perf.inH)
+  software3D($('view'),scene,camera,postcard?420:128,perf.inW,perf.inH,fixed)
   return
  }
- surfaceState.on.value=qcfg.detail?1:0
- grass.mesh.visible=!indoor&&qcfg.grass
+ surfaceState.on.value=1
+ grass.mesh.visible=!indoor
  if(grass.mesh.visible)grass.update(camera.position)
  if(indoor)rooms.waves(t)
  const hour=clock,warm=indoor?0:golden(hour),day=clamp(Math.min(hour-5.5,19.4-hour),0,1),nightAmt=indoor?0:clamp(1-day*1.22,0,1)
  dust.points.visible=!indoor
  const {inW,inH}=perf
  dust.view(inH,camera.fov,dustLight.copy(noon).lerp(amber,warm).lerp(dusky,indoor?0:1-day))
- const mirOn=perf.mirror&&!indoor
+ const mirOn=!indoor
  if(mirOn){
   reflectList||=[...fixed.children,...flora.meshes]
   reflect(scene,camera,reflectList,t,true,[grass.mesh,dust.points],reach)
  }else reflect(scene,camera,[],t,false)
- const sharpAmt=clamp((qcfg.sharp||.15)+(perf.outW>=3200?.03:0)+(1-perf.scale)*.05,.08,.24)
- if(!qcfg.post){
-  if(perf.direct){
-   renderer.setRenderTarget(null)
-   renderer.render(scene,camera)
-   return
-  }
-  upscale(scene,camera,inW,inH,{speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,sharpness:sharpAmt})
-  return
- }
+ const sharpAmt=.11+(1-perf.scale)*.12
  focus.set(P.x,1,P.z,van?4.3:cart?2.9:1.7)
  post(scene,camera,{focus,speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,dof:postcard?.36:0,inW,inH,sharpness:sharpAmt})
 }
@@ -951,7 +978,7 @@ function hud(){
  if(screen||postcard)return
  const near=indoor||nearestPlace()
  if(follow&&!indoor&&dist(follow)<4)follow=null
- const dest=trip||follow
+ const dest=destination()
  hudState.patch({
   time:[Math.floor(clock),Math.floor(clock*60)%60].map(n=>('0'+n).slice(-2)).join(':'),
   xp:data.xp,hp:Math.max(0,P.hp),hero:leaders[data.hero],inside:!!indoor,
@@ -963,7 +990,8 @@ function hud(){
   rpm:vehicleNow?Math.round(clamp((P.rpm-vehicleNow.s.idle)/(vehicleNow.s.redline-vehicleNow.s.idle),0,1)*100):0,
   stats:showPerf?perf.stats():null,
   zone:indoor||dist(near)<36?near.name:'Campus Road',
-  objective:indoor?'Leave building   ?':dest?dest.name+' ? '+Math.round(dist(dest))+' m':null,
+  objective:indoor?'Leave building ×':dest?dest.name+' · '+Math.round(dist(dest))+' m':null,
+  sprint:race?{index:race.index,total:course.length,time:race.elapsed.toFixed(2)}:null,
   angle:dest?Math.atan2(dest.x-P.x,P.z-dest.z)+P.yaw:0
  })
  drawMap($('mini'))
@@ -995,10 +1023,10 @@ async function boot(){
  dust=createDust(scene);tracks=createTracks(campus)
  if(renderer){
   $('view').addEventListener('webglcontextlost',()=>fail('Graphics connection lost. Restart in software 3D.'))
-  post=createPost();upscale=createUpscaler();grass=createGrass(campus,surfaceAt)
+  post=createPost();grass=createGrass(campus,surfaceAt)
  }
- perf=createPerfManager(renderer,camera,sun,{initial:data.quality,resolution:data.resolution,targetFps:120,force4k:data.vsr4k,mirrorOverride:data.mirror})
- if(!renderer)hudState.patch({cpuWarning:gpuFallback||'Software 3D active — enable Graphics Acceleration in browser settings for sharp 120 FPS.'})
+ perf=createPerfManager(renderer,camera,sun)
+ if(!renderer)hudState.patch({cpuWarning:gpuFallback||'Software 3D active — enable Graphics Acceleration in browser settings for GPU rendering.'})
  addEventListener('resize',perf.onResize)
  addEventListener('visibilitychange',perf.reset)
  shadow=shade(scene,0,.09,0,1.5,1.1)
@@ -1026,11 +1054,11 @@ async function boot(){
   shade(c.root,0,.012,0,1.35,.8);crowd.push(c)
  }
  updateCrowd=instanceCrowd(campus,crowd)
- await loadingStage(renderer?'Preparing 3D · '+PRESETS[data.quality].label:'Preparing software 3D…')
+ await loadingStage(renderer?'Preparing 3D / 4K / 120 FPS target':'Preparing software 3D...')
  let last=performance.now(),lastHUD=0
  function tick(now){
   let wallDt=(now-last)/1000
-  let dt=Math.min(.06,wallDt);last=now
+  let dt=Math.min(.1,Math.max(0,wallDt));last=now
   if(!screen){
    while(!postcard&&dt>0){let d=Math.min(dt,1/90);simulate(d);dt-=d}
    graphics()

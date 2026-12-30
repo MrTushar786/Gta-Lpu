@@ -22,7 +22,11 @@ WebGL 2 उपलब्ध होने पर गेम GPU से चलता
 - **पानी:** नहर और बारिश के गड्ढों में परछाईं दिखती है। गड्ढे सजावट के लिए हैं, असली नक्शे का हिस्सा नहीं। उन्हें हटाने के लिए `src/map.js` की `puddles` सूची खाली करें।
 - **रफ़्तार:** motion blur, चौड़ा होता कैमरा और colour grade।
 
-GPU पर गेम धीमा चले तो **Esc → Graphics & FPS → Performance** चुनें। लाइव रिफ्लेक्शन और धुंध के लिए **High Quality** चुनें।
+गेम में एक ही ग्राफ़िक्स सेटअप है। WebGL 2 पर आउटपुट 3840×2160 तक है। 120 FPS का लक्ष्य पाने के लिए गेम अंदर का रेंडर रिज़ॉल्यूशन अपने आप बदलता है। **F2** से असली FPS, रेंडर रिज़ॉल्यूशन और आउटपुट देखें। 120 FPS की गारंटी नहीं है।
+
+**Esc → Character** से Arjun Sethi या Meera Kaur चुनें। **T** से साथी के साथ बदलें।
+
+बाहर **V → Campus sprint** से स्पोर्ट्स कार रेस शुरू करें। गाड़ी चलते ही टाइमर शुरू होगा। मिनीमैप पर रास्ता देखकर नौ गेट क्रम से पार करें। सबसे अच्छा समय इसी ब्राउज़र में सेव होगा।
 
 ## पहली बार खेलें
 
@@ -74,7 +78,7 @@ GPU पर गेम धीमा चले तो **Esc → Graphics & FPS → 
 
 Run `npm ci` and `npm run dev` for the React app at http://127.0.0.1:5173. Run `npm run build` to generate the site in `public/` and the standalone `Play LPU.html`. Edit the source files under `src/`. The generated HTML is overwritten on every build.
 
-React owns the HUD, menus, map interaction and loading screen in `App.jsx` and `Hud.jsx`. The simulation publishes snapshots through `interface.js`. Three.js scene objects and physics stay outside the React render cycle. Add `?safe=1` to start at low quality or `?cpu=1` to test the software rasterizer.
+React owns the HUD, menus, map interaction and loading screen in `App.jsx` and `Hud.jsx`. The simulation publishes snapshots through `interface.js`. Three.js scene objects and physics stay outside the React render cycle. Add `?cpu=1` to test the software rasterizer.
 
 Run `npx playwright-core install chromium` if the matching Chromium is missing. Use `npm test` for simulation checks, `npm run test:ui` for the React walkthrough without WebGL and `node smoke.mjs --gpu` for a WebGL browser. Set `GAME_BROWSER=chrome` to use installed Chrome. The camera settings in `views.json` are shared with the game. Run `node inspect.mjs` to regenerate comparison renders in `review`.
 

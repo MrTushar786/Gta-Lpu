@@ -245,11 +245,97 @@ export function student(parent,color=0xef5f0c,variant=Math.floor(Math.random()*6
 }
 
 // Tall, dignified university leaders (NO boxy Lego look!)
+// Original playable students. A shaped jacket, ribbed trim, sling bag and
+// campus patches follow the same skeleton as the vehicle and activity poses.
+const varsity=shape([[0,-.045],[.164,-.04],[.173,.015],[.16,.18],[.184,.34],[.212,.445],[.207,.505],[.16,.55],[.084,.58],[0,.58]],28)
+const jacketSleeve=shape([[0,-.31],[.064,-.306],[.074,-.26],[.072,-.20],[.083,-.095],[.079,-.012],[.057,.04],[0,.055]])
+const bagShell=shape([[0,-.12],[.145,-.116],[.166,-.083],[.169,.05],[.14,.109],[.076,.128],[0,.13]],24)
+function campusRunner(parent,color,female){
+ const skin=skinned(female?0xbc7654:0xb77851),jacket=cloth(color)
+ const trim=cloth(0x142333),cream=cloth(0xffedcc),gold=cloth(0xf79835)
+ const pants=denim(female?0x29324b:0x2a3844),hair=tress(0x281c1b)
+ const p=person(parent,{arm:cream,fore:cream,hand:skin,leg:pants,shin:pants,
+  shoulderW:.208,hipY:.974,scale:female?.956:1.015})
+ const {torso,head}=p
+ mesh(torso,varsity,jacket,0,0,0,1,1,.72)
+ for(const [y,r,h] of [[.575,.095,.057],[-.019,.169,.062]]){
+  cyl(torso,trim,0,y,0,r,h).scale.z*=.74
+  cyl(torso,cream,0,y+.005,0,r+.002,.009).scale.z*=.74
+ }
+ for(const {s,knee,arm,elbow} of p.limbs){
+  mesh(arm,jacketSleeve,cream,0,0,0)
+  for(const y of [-.135,-.162])cyl(arm,jacket,0,y,0,.082,.016)
+  cyl(elbow,trim,0,-.25,0,.049,.046)
+  cyl(elbow,gold,0,-.25,0,.05,.007)
+  rod(torso,trim,[s*.06,.075,-.115],[s*.129,.18,-.075],.009)
+  sneaker(knee,trim)
+  soft(knee,jacket,0,-.412,.025,.11,.032,.13)
+  for(let i=0;i<3;i++)rod(knee,cream,[-.035,-.403,-.064-i*.022],[.035,-.403,-.064-i*.022],.004)
+ }
+ rod(torso,cream,[0,.01,-.13],[0,.48,-.155],.006)
+ for(let i=0;i<5;i++)ball(torso,gold,.012,.075+i*.092,-.135-i*.005,.012)
+ // Raised contrasting chevrons and a curved cross-body strap.
+ for(const s of [-1,1])rod(torso,cream,[s*.145,.473,.109],[0,.39,.15],.013)
+ const webbing=new T.CatmullRomCurve3([new T.Vector3(.15,.51,-.09),new T.Vector3(.148,.55,0),new T.Vector3(.115,.47,.132),new T.Vector3(-.105,.16,.145),new T.Vector3(-.16,.09,.05)])
+ mesh(torso,new T.TubeGeometry(webbing,12,.021,6,false),trim,0,0,0)
+ mesh(torso,bagShell,trim,-.015,.26,.167,1,.84,.39).rotation.z=-.29
+ rod(torso,gold,[-.146,.321,.219],[.102,.247,.219],.006)
+ soft(torso,cream,.044,.214,.224,.064,.024,.006)
+ sign(torso,'LPU',-.094,.397,-.146,.091,.042,'#152838','#ffdc91',pi)
+ face(head,skin,{lips:female?0x9c4947:0x814332})
+ ball(head,hair,0,.078,.028,.233,.184,.242)
+ ball(head,hair,0,.008,.088,.204,.202,.105)
+ for(let i=-3;i<=3;i++){
+  const x=i*.028
+  ball(head,hair,x,.134-.003*i*i,-.047,.069,.095,.153).rotation.z=-.32
+ }
+ if(female){
+  ball(head,hair,0,.074,.14,.124,.132,.12)
+  ball(head,gold,0,.016,.16,.074,.046,.067)
+  for(let i=0;i<5;i++)ball(head,hair,.012*sin(i*1.5),-.026-i*.048,.17,.085-i*.005,.106,.081)
+  for(const s of [-1,1])ring(head,gold,s*.106,-.03,.002,.021,.004).rotation.y=pi/2
+ }else{
+  for(const s of [-1,1]){
+   ball(head,trim,s*.109,.017,0,.046,.101,.092)
+   ball(head,gold,s*.13,.017,0,.009,.058,.056)
+  }
+  ring(head,trim,0,.061,0,.121,.012)
+ }
+ bakePerson(p)
+ const pose=p.pose
+ p.pose=(phase,speed,mode,lean,action,progress)=>{
+  pose(phase,speed,mode,lean,action,progress)
+  p.body.position.x=0;p.body.rotation.y=0;torso.rotation.y=0;head.rotation.set(0,0,0)
+  if(mode||action)return
+  const move=clamp(Math.abs(speed)/3.4,0,1),sprint=clamp((Math.abs(speed)-3.4)/3.4,0,1)
+  const sway=sin(phase)*move
+  p.body.position.x=.023*sway
+  p.body.position.y=.963+move*(.034*cos(phase*2)-.041)+sprint*.036
+  p.body.rotation.y=-.105*sway
+  torso.rotation.y=.115*sway
+  head.rotation.y=-.085*sway
+  head.rotation.x=.055*move
+  for(const {s,leg,knee,arm,elbow} of p.limbs){
+   const stride=phase+(s===1?0:pi)
+   const swing=Math.max(0,cos(stride))
+   const bend=.10+move*(.18+(.71+.53*sprint)*swing*swing)
+   knee.rotation.x=-bend
+   leg.rotation.x=.5*bend+sin(stride)*move*(.51+.2*sprint)
+   arm.rotation.x=-.15-sin(stride)*move*(.42+.24*sprint)
+   elbow.rotation.x=.29+.42*move+.6*sprint
+  }
+ }
+ return p
+}
+
 export const leaders={
+ arjun:{name:'Arjun Sethi',short:'Arjun',role:'Motorsport Club',look:0x136369},
+ meera:{name:'Meera Kaur',short:'Meera',role:'Photography Club',look:0xa72e47},
  ashok:{name:'Dr. Ashok Kumar Mittal',short:'Ashok Mittal',role:'Chancellor',look:0xaab7c9},
  rashmi:{name:'Dr. Rashmi Mittal',short:'Rashmi Mittal',role:'Pro-Chancellor',look:0x8c1c2a},
 }
 export function leader(parent,who,color=leaders[who].look){
+ if(who==='arjun'||who==='meera')return campusRunner(parent,color,who==='meera')
  return who==='rashmi'?rashmi(parent,color):ashok(parent,color)
 }
 

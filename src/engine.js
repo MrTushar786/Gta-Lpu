@@ -56,8 +56,8 @@ function createRenderer(){
   canvas.replaceWith(fresh)
  }
  const detail=lastErr?` (${lastErr.slice(0,90)})`:''
- gpuFallback=`WebGL2 off in this browser${detail} — enable Graphics Acceleration in browser settings & relaunch (or open Play LPU 3D.cmd).`
- window.__gpuInfo={name:'',fallback:gpuFallback}
+ gpuFallback='Software 3D active. For GPU graphics, enable graphics acceleration and relaunch the browser.'
+ window.__gpuInfo={name:'',fallback:gpuFallback+detail}
  return null
 }
 // Single ACES Filmic output transform: Light mode tone-maps in WebGL; Full mode tone-maps inside createPost()
@@ -208,6 +208,7 @@ function batchMaterial(f,vertexColors=false){
 // Zero-copy unique BufferGeometry wrapper sharing GPU VBOs so every InstancedMesh keeps its own WebGL2 VAO.
 export function ownGeo(src){
  const g=new T.BufferGeometry()
+ g.userData={...src.userData,primitive:src.type,radius:src.parameters?.radius}
  g.attributes={...src.attributes}
  g.index=src.index
  g.groups=src.groups
@@ -216,7 +217,6 @@ export function ownGeo(src){
  g.drawRange=src.drawRange
  g.morphAttributes=src.morphAttributes
  g.morphTargetsRelative=src.morphTargetsRelative
- g.userData=src.userData
  g._srcId=src._srcId??src.id
  return g
 }

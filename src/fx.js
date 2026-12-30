@@ -407,43 +407,7 @@ vec3 gtaGrade(vec3 colour,vec2 vUv,float exposure,float warm,float night,float r
  return clamp(colour+grain,0.,1.);
 }`
 
-// Fast 1-pass 5-tap FSR-RCAS Spatial Upscaler + ACES Filmic Grade (locked 60 FPS on laptops & iGPUs)
-export function createUpscaler(){
- const target=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true})
- const pass=new T.ShaderMaterial({
-  uniforms:{
-   colorMap:{value:target.texture},inTexel:{value:new T.Vector2()},
-   sharp:{value:.13},warm:{value:0},night:{value:0},rush:{value:0},time:{value:0},exposure:{value:EXPOSURE},
-  },
-  depthTest:false,depthWrite:false,toneMapped:false,vertexShader:VERTEX,
-  fragmentShader:`varying vec2 vUv;uniform sampler2D colorMap;uniform vec2 inTexel;
-   uniform float sharp,warm,night,rush,time,exposure;
-   ${ACES_GLSL}
-   void main(){
-    vec3 halo;
-    vec3 colour=rcasUpscale(colorMap,vUv,inTexel,sharp,halo);
-    colour+=halo;
-    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.0045),1.);
-   }`
- })
- const quad=new T.Mesh(new T.PlaneGeometry(2,2),pass),flat=new T.OrthographicCamera(-1,1,1,-1,0,1),stage=new T.Scene()
- stage.add(quad);quad.frustumCulled=false
- let smoothExp=EXPOSURE,last=0
- return function render(scene,camera,inW,inH,{speed=0,warm=0,night=0,time=0,sharpness=.13}={}){
-  if(target.width!==inW||target.height!==inH)target.setSize(inW,inH)
-  renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,camera)
-  const targetExp=atmos.inside?EXPOSURE*1.04:EXPOSURE*(1+night*0.18-warm*0.04)
-  smoothExp+=(targetExp-smoothExp)*Math.min(1,Math.max(0.05,(time-last)*2.5));last=time
-  const u=pass.uniforms
-  u.inTexel.value.set(1/inW,1/inH)
-  u.sharp.value=sharpness
-  u.warm.value=warm;u.night.value=night
-  u.rush.value=clamp((speed-4)/13,0,1)
-  u.time.value=time;u.exposure.value=smoothExp
-  renderer.setRenderTarget(null);renderer.render(stage,flat)
- }
-}
-
+// HDR lighting and depth effects are evaluated before display reconstruction.
 export function createPost(){
  const depth=new T.DepthTexture(1,1,T.UnsignedIntType)
  const target=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,depthTexture:depth})
@@ -674,7 +638,12 @@ export function createPost(){
   uniforms:{source:{value:graded.texture},inTexel:{value:new T.Vector2()},sharp:{value:.12}},vertexShader:VERTEX,
   fragmentShader:`varying vec2 vUv;uniform sampler2D source;uniform vec2 inTexel;uniform float sharp;
    ${ACES_GLSL}
-   void main(){gl_FragColor=vec4(bicubicLdr(source,vUv,inTexel,sharp),1.);}`,
+   void main(){
+    // The grade already sharpens at scene resolution. Limit bandwidth when
+    // expanding a small input to the full display buffer.
+    if(inTexel.x>1./1550.)gl_FragColor=texture2D(source,vUv);
+    else gl_FragColor=vec4(bicubicLdr(source,vUv,inTexel,sharp),1.);
+   }`,
   depthTest:false,depthWrite:false,toneMapped:false
  })
  const size=new T.Vector2(),before=new T.Vector3(Infinity,0,0),matrix=new T.Matrix4(),sunVec=new T.Vector3(),camFwd=new T.Vector3()

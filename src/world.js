@@ -298,7 +298,7 @@ function theatre(){
    for(let j of [0,2])box(g,brick2,s*(33+j*9),y-2,-35.29,.47,4,4.64)
   }
   for(let i=0;i<7;i++){
-   const X=(5.45+i*3.53)*s,Z=-6.8-i*1.77
+   const X=(i===0?6.65:5.45+i*3.53)*s,Z=-6.8-i*1.77
    box(g,0x926e52,X,.15,Z,1.48,.29,1.46)
    mesh(g,plant,0xd9b289,X,.53,Z,1,.91,1).rotation.y=pi/4
    wall(...local(X,Z),1.3,1.3,.82)

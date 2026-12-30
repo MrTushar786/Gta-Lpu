@@ -12,10 +12,11 @@ for(const f of fs.readdirSync('assets')){
  const img=sharp(full).resize(width)
  images[f.split('.')[0]]='data:image/jpeg;base64,'+(await img.jpeg({quality:88}).toBuffer()).toString('base64')
 }
-const options={entryPoints:['src/App.jsx'],bundle:true,minify:true,define:{ASSETS:JSON.stringify(images)}}
+const {sprint,...worldImages}=images
+const options={entryPoints:['src/App.jsx'],bundle:true,minify:true,define:{ASSETS:JSON.stringify(worldImages)}}
 const js=await build({...options,write:false})
 let page=fs.readFileSync('src/index.html','utf8')
-let css=fs.readFileSync('src/game.css','utf8')
+let css=fs.readFileSync('src/game.css','utf8').replace('@sprint@',sprint)
 for(const [font,w] of [['barlow-condensed',700],['inter',500]]){
  const encoded=fs.readFileSync('node_modules/@fontsource/'+font+'/files/'+font+'-latin-'+w+'-normal.woff2','base64')
  css=css.replace('@'+font+'@',encoded)

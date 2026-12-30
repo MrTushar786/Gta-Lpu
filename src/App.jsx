@@ -32,6 +32,10 @@ function Menu({panel}){
  if(!panel)return null
  const {title,desc,wide,close,options,map,step}=panel
  const buttons=options.map(({label,note,choose,style},i)=>
+  style==='raceCard'?
+  <button key={i} className="option raceCard" onClick={choose}>
+   <small>TIME TRIAL</small><b>{label}</b><span>{note}</span>
+  </button>:
   <button key={i} className={'option '+(i===step?'active':style)} style={{opacity:i<step ? .25 : 1}} onClick={choose}>
    {label}{note&&<small>{note}</small>}
   </button>)

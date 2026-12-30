@@ -5,7 +5,7 @@ import {hudState,controls} from './interface'
 function Key({code,children,...props}){
  return <button {...props} data-key={code} onClick={()=>controls.action(code)}>{children}</button>
 }
-const Controls=memo(function Controls(){
+const Controls=memo(function Controls({driving}){
  return <>
   <div className="glass" id="bar">
    <Key code="help"><kbd>W A S D</kbd> Move</Key>
@@ -19,7 +19,8 @@ const Controls=memo(function Controls(){
    {['a','w','s','d'].map((key,i)=><button key={key} data-move={key}
     onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);controls.move(key,true)}}
     onLostPointerCapture={()=>controls.move(key,false)}>{'←↑↓→'[i]}</button>)}
-   <Key code="j">👊</Key><Key code="e">E</Key><Key code=" ">⤒</Key>
+   {driving?<button aria-label="Brake" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);controls.move(' ',true)}} onLostPointerCapture={()=>controls.move(' ',false)}>■</button>:<Key code="j">👊</Key>}
+   <Key code="e">E</Key>{!driving&&<Key code=" ">⤒</Key>}
   </div>
  </>
 })
@@ -42,6 +43,10 @@ export function Hud({paused}){
  return <>
   <div id="shade" hidden={h.view}/>
   <div id="hud" hidden={paused||h.view}>
+   {h.sprint&&<div className="glass" id="race">
+    <b>Campus sprint</b><strong>{h.sprint.time} s</strong>
+    <div>{Array.from({length:h.sprint.total},(_,i)=><i key={i} className={i<h.sprint.index?'passed':''}/>)}</div>
+   </div>}
    {h.cpuWarning&&!warnClosed&&<div id="gpuWarn" role="status">
     <span>⚠ {h.cpuWarning}</span>
     <button aria-label="Dismiss warning" onClick={()=>setWarnClosed(true)}><Icon name="close"/></button>
@@ -66,7 +71,7 @@ export function Hud({paused}){
     <button id="radar" title="Campus map (M)" onClick={()=>controls.action('m')}><canvas id="mini" width="420" height="420"/></button>
     <div className="row" id="area"><Icon name="pin"/><span id="zone">{h.zone}</span></div>
    </div>
-   <Controls/>
+   <Controls driving={!!h.vehicle}/>
    <Key id="prompt" className="glass" code="e" hidden={!h.prompt} style={{background:h.aim?'#218844':''}}><kbd>E</kbd> {h.prompt}</Key>
    <div id="toast" className="glass" hidden={!h.toast}>{h.toast}</div>
    <Vehicle state={h}/>
