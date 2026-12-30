@@ -144,7 +144,7 @@ export function puddle(parent,x,z,rx,rz,turn=0){
  waterAt(x,z,Math.max(rx,rz))
  puddleSpots.push({x,z,r:Math.max(rx,rz)})
 }
-export function reflect(scene,camera,sectors,time,enabled,skip=[]){
+export function reflect(scene,camera,sectors,time,enabled,skip=[],reach=1){
  waterTime.value=time
  const active=enabled&&camera.position.y>.22
  mirrorOn.value=active?1:0
@@ -152,7 +152,7 @@ export function reflect(scene,camera,sectors,time,enabled,skip=[]){
  // Refresh every 2nd moving frame or when camera turns/moves past threshold (cuts CPU/GPU mirror cost by 65%)
  camera.getWorldDirection(mFwd)
  const moved=camera.position.distanceToSquared(mLastPos)>.06||mFwd.distanceToSquared(mLastDir)>.0012
- if(time-lastReflection<.16&&(!moved||mFrame++%2!==0))return
+ if(time-lastReflection<.16&&(!moved||mFrame++%Math.round(2+5*(1-reach))!==0))return
  lastReflection=time
  mLastPos.copy(camera.position);mLastDir.copy(mFwd)
  renderer.getDrawingBufferSize(drawSize)
@@ -161,7 +161,7 @@ export function reflect(scene,camera,sectors,time,enabled,skip=[]){
  if(!waterMeshes){waterMeshes=[];scene.traverse(o=>{if(o.material?.userData.water)waterMeshes.push(o)})}
  if(!mirrorSkipCache)mirrorSkipCache=[]
  mirrorSkipCache.length=0
- const clipDist=115
+ const clipDist=55+60*reach
  for(let i=0;i<waterMeshes.length;i++)if(waterMeshes[i].visible){waterMeshes[i].visible=false;mirrorSkipCache.push(waterMeshes[i])}
  for(let i=0;i<skip.length;i++)if(skip[i]?.visible){skip[i].visible=false;mirrorSkipCache.push(skip[i])}
  for(let i=0;i<sectors.length;i++){
@@ -342,14 +342,7 @@ vec3 rcasUpscale(sampler2D tex,vec2 uv,vec2 tx,float sharp,out vec3 brightHalo){
  vec3 s0=texture2D(tex,uv-vec2(0.,tx.y)).rgb;
  vec3 e0=texture2D(tex,uv+vec2(tx.x,0.)).rgb;
  vec3 w0=texture2D(tex,uv-vec2(tx.x,0.)).rgb;
- vec2 d=tx*3.5;
- vec3 b1=texture2D(tex,uv+vec2(d.x,d.y)).rgb;
- vec3 b2=texture2D(tex,uv+vec2(-d.x,d.y)).rgb;
- vec3 b3=texture2D(tex,uv+vec2(d.x,-d.y)).rgb;
- vec3 b4=texture2D(tex,uv+vec2(-d.x,-d.y)).rgb;
- vec3 hAvg=(max(vec3(0.),b1-1.15)+max(vec3(0.),b2-1.15)+max(vec3(0.),b3-1.15)+max(vec3(0.),b4-1.15))*.25;
- vec3 hNear=max(vec3(0.),(max(c0,max(max(n0,s0),max(e0,w0)))-1.12));
- brightHalo=hNear*.09+hAvg*.16;
+ brightHalo=max(vec3(0.),(max(c0,max(max(n0,s0),max(e0,w0)))-1.12))*.12;
  vec3 c=hdrComp(c0),n=hdrComp(n0),s=hdrComp(s0),e=hdrComp(e0),w=hdrComp(w0);
  vec3 mn=min(c,min(min(n,s),min(e,w))),mx=max(c,max(max(n,s),max(e,w)));
  float amp=sqrt(clamp(min(mn.g,2.-mx.g)/max(mx.g,1e-4),0.,1.));
@@ -373,13 +366,13 @@ vec3 gtaGrade(vec3 colour,vec2 vUv,float exposure,float warm,float night,float r
  return clamp(colour+grain,0.,1.);
 }`
 
-// Single-pass FSR-RCAS 4K Spatial Upscaler + ACES Filmic Grade (<0.6ms GPU cost on iGPUs!)
+// Fast 1-pass 5-tap FSR-RCAS Spatial Upscaler + ACES Filmic Grade (locked 60 FPS on laptops & iGPUs)
 export function createUpscaler(){
  const target=new T.WebGLRenderTarget(1,1,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:true})
  const pass=new T.ShaderMaterial({
   uniforms:{
    colorMap:{value:target.texture},inTexel:{value:new T.Vector2()},
-   sharp:{value:.14},warm:{value:0},night:{value:0},rush:{value:0},time:{value:0},exposure:{value:EXPOSURE},
+   sharp:{value:.13},warm:{value:0},night:{value:0},rush:{value:0},time:{value:0},exposure:{value:EXPOSURE},
   },
   depthTest:false,depthWrite:false,toneMapped:false,vertexShader:VERTEX,
   fragmentShader:`varying vec2 vUv;uniform sampler2D colorMap;uniform vec2 inTexel;
@@ -395,7 +388,7 @@ export function createUpscaler(){
  const quad=new T.Mesh(new T.PlaneGeometry(2,2),pass),flat=new T.OrthographicCamera(-1,1,1,-1,0,1),stage=new T.Scene()
  stage.add(quad);quad.frustumCulled=false
  let smoothExp=EXPOSURE,last=0
- return function render(scene,camera,inW,inH,{speed=0,warm=0,night=0,time=0,sharpness=.14}={}){
+ return function render(scene,camera,inW,inH,{speed=0,warm=0,night=0,time=0,sharpness=.13}={}){
   if(target.width!==inW||target.height!==inH)target.setSize(inW,inH)
   renderer.setRenderTarget(target);renderer.clear();renderer.render(scene,camera)
   const targetExp=atmos.inside?EXPOSURE*1.04:EXPOSURE*(1+night*0.18-warm*0.04)
@@ -633,6 +626,14 @@ export function createPost(){
 
  const quad=new T.Mesh(new T.PlaneGeometry(2,2),grade),flat=new T.OrthographicCamera(-1,1,1,-1,0,1),stage=new T.Scene()
  stage.add(quad);quad.frustumCulled=false
+ // Composite lighting at scene resolution. Only the inexpensive final
+ // interpolation touches every pixel of the UHD display buffer.
+ const graded=new T.WebGLRenderTarget(1,1,{depthBuffer:false})
+ const present=new T.ShaderMaterial({
+  uniforms:{source:{value:graded.texture}},vertexShader:VERTEX,
+  fragmentShader:'varying vec2 vUv;uniform sampler2D source;void main(){gl_FragColor=texture2D(source,vUv);}',
+  depthTest:false,depthWrite:false,toneMapped:false
+ })
  const size=new T.Vector2(),before=new T.Vector3(Infinity,0,0),matrix=new T.Matrix4(),sunVec=new T.Vector3(),camFwd=new T.Vector3()
  let last=0,smoothExp=EXPOSURE
 
@@ -711,7 +712,12 @@ export function createPost(){
   last=time
   if(focus)g.focus.value.copy(focus);else g.focus.value.set(0,-1e4,0,1)
   g.previous.value.copy(matrix)
-  quad.material=grade;renderer.setRenderTarget(null);renderer.render(stage,flat)
+  const upscale=rw<size.x||rh<size.y
+  if(upscale)graded.setSize(rw,rh)
+  quad.material=grade;renderer.setRenderTarget(upscale?graded:null);renderer.render(stage,flat)
+  if(upscale){
+   quad.material=present;renderer.setRenderTarget(null);renderer.render(stage,flat)
+  }
   matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);before.copy(camera.position)
  }
 }

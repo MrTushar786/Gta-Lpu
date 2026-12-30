@@ -1,11 +1,11 @@
 import views from '../views.json'
 import {software3D} from './software3d'
-import {T,scene,camera,renderer,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
+import {T,instanceCrowd,scene,camera,renderer,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
 import {surfaceState} from './materials'
 import {createGrass} from './flora'
 import {createPost,createUpscaler,createDust,createTracks,reflect,beamLight,inPuddle} from './fx'
 import {createTraffic} from './traffic'
-import {createPerfManager,graphicsClass,PRESETS,PRESET_ORDER} from './perf'
+import {createPerfManager,PRESETS,PRESET_ORDER} from './perf'
 import {tryEnhanceVehicle,tryEnhanceCharacter} from './assets-loader'
 import {createAudioEngine} from './audio'
 import {campus,fixed,places,gates,roads,trees,lampSpots,free,height,makeCampus,walls,polygons,blocked,onRoad,angle,local,origin,mapArt,surfaceAt,flora} from './world'
@@ -16,11 +16,11 @@ const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer
 let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle,splashCd=0,traffic=null
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',sound=true
 const sfx=createAudioEngine()
-let data={xp:0,stamps:[],club:'',best:0,fx:true,quality:'balanced',hero:'ashok',outfit:{}}
+let data={xp:0,stamps:[],club:'',best:0,quality:'balanced',vsr4k:false,mirror:null,hero:'ashok',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
-let post,upscale,dust,tracks,grass,partner
+let updateCrowd,post,upscale,dust,tracks,grass,partner
 // the other main character walks beside you, following your own footsteps round corners
 const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:0,fov:62,y:2.4,at:0}
 const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
@@ -28,16 +28,7 @@ const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16
 let reflectList=null
 try{Object.assign(data,JSON.parse(localStorage.getItem('LPU.v1')))}catch{}
 if(!PRESETS[data.quality])data.quality='balanced'
-const gpu=renderer?graphicsClass(renderer):'cpu'
-const safeStart=new URLSearchParams(location.search).get('safe')==='1'
-// Previous builds saved forced 4K even for players who never opened settings.
-if(renderer&&!data.graphicsConfigured&&gpu!=='standard'){
- data.quality=gpu==='software'?'low':'perf'
- data.vsr4k=false
- data.mirror=false
-}
 if(typeof data.vsr4k!=='boolean')data.vsr4k=false
-if(safeStart)Object.assign(data,{quality:'low',vsr4k:false,mirror:false,fx:false})
 if(data.mirror===undefined)data.mirror=null
 if(!leaders[data.hero])data.hero='ashok'
 data.outfit||={}
@@ -140,18 +131,17 @@ function pause(){
  opt('Campus map','M',mapScreen)
  opt('Controls & activities','?',help)
  opt('Campus record','XP',record)
- if(!renderer)opt('Software 3D','Retry GPU acceleration',()=>location.assign(new URL(location.pathname,location.href).href))
- else opt('Graphics & FPS',PRESETS[data.quality].label+'  ·  60 FPS',()=>{
-  panel('Graphics & 4K Upscaling','Use Performance for faster gameplay or High Quality for haze and reflections. F2 toggles the FPS bar.')
+ if(renderer)opt('Graphics & FPS',PRESETS[data.quality].label,()=>{
+  panel('Graphics & FPS','Choose a preset for locked 60 FPS. Native display resolution runs fastest; enable 4K VSR or Live Reflections only on strong GPUs.')
   for(const k of PRESET_ORDER)opt(PRESETS[k].label,PRESETS[k].note,()=>{
-   data.graphicsConfigured=true;data.quality=k;data.mirror=null;data.fx=PRESETS[k].post||PRESETS[k].mirror;perf?.setMirror(null);perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
+   data.quality=k;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
   },data.quality===k?'active':'')
-  opt('4K Output (3840×2160 FSR)',data.vsr4k?'Enabled (On)':'Native Display Only',()=>{
-   data.graphicsConfigured=true;data.vsr4k=!data.vsr4k;perf?.set4k(data.vsr4k);save();close();toast('4K Output: '+(data.vsr4k?'Enabled':'Native'))
+  opt('4K Output (VSR)',data.vsr4k?'On (3840×2160)':'Off (Native · Fastest)',()=>{
+   data.vsr4k=!data.vsr4k;perf?.set4k(data.vsr4k);save();close();toast('4K VSR: '+(data.vsr4k?'On':'Off'))
   },data.vsr4k?'active':'')
   const mirNow=perf?perf.mirror:PRESETS[data.quality].mirror
   opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 60 FPS)',()=>{
-   data.graphicsConfigured=true;data.mirror=!mirNow;data.fx=PRESETS[data.quality].post||data.mirror;perf?.setMirror(data.mirror);save();close();toast('Live reflections: '+(data.mirror?'On':'Fast IBL'))
+   data.mirror=!mirNow;perf?.setMirror(data.mirror);save();close();toast('Live reflections: '+(data.mirror?'On':'Fast IBL'))
   },mirNow?'active':'')
  })
  opt('Change time','Morning / Noon / Sunset / Night',()=>{panel('Time of day');['Morning','Noon','Sunset','Night'].forEach((n,i)=>opt(n,'',()=>{clock=[7.2,12,17.17,21][i];close()}))})
@@ -693,7 +683,7 @@ function simulate(dt){
  }
  if(traffic){
   const darkT=clamp(Math.max((clock-17.35)/1.45,(6.95-clock)/1.1),0,1)
-  traffic.update(dt,P.x,P.z,camera.position.x,camera.position.z,perf?.cfg.cullDist||255,lampsOn??darkT>.05,!!indoor,c=>{
+  traffic.update(dt,P.x,P.z,camera.position.x,camera.position.z,perf?160+115*perf.reach:275,lampsOn??darkT>.05,!!indoor,c=>{
    if(!trip&&Math.abs(P.v)>4){sfx.crash(.45);sfx.horn(c.kind);shake=Math.max(shake,.09)}
   })
  }
@@ -779,12 +769,11 @@ function graphics(){
   headlight.position.set(P.x-sin(P.yaw)*offset,1.07,P.z-cos(P.yaw)*offset)
   headlight.target.position.set(P.x-sin(P.yaw)*17,0,P.z-cos(P.yaw)*17)
  }
- const useMir=perf?perf.mirror:false
  // Live ambulance red/blue strobe light casting coloured reflections across wet roads & buildings
  if(siren&&rides[2]){
   const side=Math.floor(t*6)%2
   strobeLight.color.set(side?0xff2416:0x1a8cff)
-  strobeLight.intensity=!indoor&&(data.fx||useMir||dark>.05)?(26+dark*36):0
+  strobeLight.intensity=!indoor?(26+dark*36):0
   strobeLight.position.set(rides[2].x,3.3,rides[2].z)
  }else strobeLight.intensity=0
  // Zero-GC nearest 3 streetlamp PointLights active after dusk
@@ -823,8 +812,9 @@ function graphics(){
   partner.pose(companion.walk,companion.v)
  }
  partner.tag.visible=!cart&&camera.position.distanceTo(partner.root.position)>3.2
- const qcfg=perf?perf.cfg:PRESETS.low
- const crowdRange=qcfg.crowdDist||68
+ const qcfg=perf?perf.cfg:PRESETS.balanced
+ const reach=perf.reach
+ const crowdRange=qcfg.crowdDist||56
  for(let c of crowd){
   const dx=c.root.position.x-P.x,dz=c.root.position.z-P.z
   c.root.visible=!indoor&&(dx*dx+dz*dz)<crowdRange*crowdRange
@@ -889,8 +879,8 @@ function graphics(){
   const [name,X,Y,Z,yaw,pitch,fov]=postcard
   camera.position.set(X,Y,Z);camera.rotation.set(pitch,yaw,0,'YXZ')
   camera.fov=fov;camera.updateProjectionMatrix();player.root.visible=false;shadow.visible=false;partner.root.visible=false
-  light(X,Z,clock,indoor,t,qcfg.post,qcfg.shadowSpan,qcfg.shadows)
- }else light(P.x,P.z,clock,indoor,t,qcfg.post,qcfg.shadowSpan,qcfg.shadows)
+  light(X,Z,clock,indoor,t,!!renderer&&qcfg.post,qcfg.shadowSpan,!!renderer&&qcfg.shadows)
+ }else light(P.x,P.z,clock,indoor,t,!!renderer&&qcfg.post,qcfg.shadowSpan,!!renderer&&qcfg.shadows)
  if(!indoor){
   const cull=postcard?620:qcfg.cullDist
   for(let i=0;i<fixed.children.length;i++){
@@ -901,10 +891,11 @@ function graphics(){
    const r=rides[i]
    r.root.visible=r===v||Math.hypot(r.x-camera.position.x,r.z-camera.position.z)<cull
   }
-  flora.update(camera.position,postcard?620:qcfg.floraDist,t,renderer?54:-Infinity)
+  flora.update(camera.position,postcard?620:qcfg.floraDist,t,renderer?54*reach:-Infinity)
  }else for(let i=0;i<rides.length;i++)rides[i].root.visible=false
+ if(!indoor)updateCrowd(camera,perf.inH)
  if(!renderer){
-  software3D($('view'),scene,camera,postcard?420:128)
+  software3D($('view'),scene,camera,postcard?420:128,perf.inW,perf.inH)
   return
  }
  surfaceState.on.value=qcfg.detail?1:0
@@ -913,14 +904,14 @@ function graphics(){
  if(indoor)rooms.waves(t)
  const hour=clock,warm=indoor?0:golden(hour),day=clamp(Math.min(hour-5.5,19.4-hour),0,1),nightAmt=indoor?0:clamp(1-day*1.22,0,1)
  dust.points.visible=!indoor
- const inW=perf?perf.inW:1920,inH=perf?perf.inH:1080
+ const {inW,inH}=perf
  dust.view(inH,camera.fov,dustLight.copy(noon).lerp(amber,warm).lerp(dusky,indoor?0:1-day))
- const mirEnabled=(perf?perf.mirror:qcfg.mirror)&&!indoor
- if(mirEnabled){
+ const mirOn=perf.mirror&&!indoor
+ if(mirOn){
   reflectList||=[...fixed.children,...flora.meshes]
-  reflect(scene,camera,reflectList,t,true,[grass.mesh,dust.points])
+  reflect(scene,camera,reflectList,t,true,[grass.mesh,dust.points],reach)
  }else reflect(scene,camera,[],t,false)
- const sharpAmt=clamp((qcfg.sharp||.13)+(perf?(1-perf.scale)*.08:0),.06,.24)
+ const sharpAmt=clamp((qcfg.sharp||.13)+(1-perf.scale)*.08,.06,.22)
  if(!qcfg.post){
   upscale(scene,camera,inW,inH,{speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,sharpness:sharpAmt})
   return
@@ -949,7 +940,7 @@ function hud(){
   vehicle:vehicleNow?.name,speed:Math.round(Math.abs(P.v)*3.6),
   gear:P.gear===-1?'R':P.gear===0?'N':'G'+P.gear,manual:P.manual,
   rpm:vehicleNow?Math.round(clamp((P.rpm-vehicleNow.s.idle)/(vehicleNow.s.redline-vehicleNow.s.idle),0,1)*100):0,
-  stats:!showPerf?null:perf?perf.stats()+' | '+PRESETS[perf.tier].label:'Software 3D',
+  stats:showPerf?perf.stats():null,
   zone:indoor||dist(near)<36?near.name:'Campus Road',
   objective:indoor?'Leave building   ?':dest?dest.name+' ? '+Math.round(dist(dest))+' m':null,
   angle:dest?Math.atan2(dest.x-P.x,P.z-dest.z)+P.yaw:0
@@ -984,9 +975,10 @@ async function boot(){
  if(renderer){
   $('view').addEventListener('webglcontextlost',()=>fail('Graphics connection lost. Restart in software 3D.'))
   post=createPost();upscale=createUpscaler();grass=createGrass(campus,surfaceAt)
-  perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:60,force4k:data.vsr4k,mirrorOverride:data.mirror})
-  addEventListener('resize',()=>perf.onResize())
  }
+ perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:60,force4k:data.vsr4k,mirrorOverride:data.mirror})
+ addEventListener('resize',perf.onResize)
+ addEventListener('visibilitychange',perf.reset)
  shadow=shade(scene,0,.09,0,1.5,1.1)
  rides.push(
   vehicle(campus,'E-cart',...local(-8,-3),angle-1.1),
@@ -1011,7 +1003,8 @@ async function boot(){
   c.root.position.set(x,.056,z)
   shade(c.root,0,.012,0,1.35,.8);crowd.push(c)
  }
- await loadingStage(renderer?'Preparing first frame · '+PRESETS[data.quality].label:'Preparing software 3D…')
+ updateCrowd=instanceCrowd(campus,crowd)
+ await loadingStage(renderer?'Preparing 3D · '+PRESETS[data.quality].label:'Preparing software 3D…')
  let last=performance.now(),lastHUD=0
  function tick(now){
   let wallDt=(now-last)/1000
@@ -1019,8 +1012,8 @@ async function boot(){
   if(!screen){
    while(!postcard&&dt>0){let d=Math.min(dt,1/90);simulate(d);dt-=d}
    graphics()
-   perf?.tick(wallDt)
-  }
+   perf.tick(wallDt)
+  }else perf.reset()
   if(now-lastHUD>65){hud();lastHUD=now}
   requestAnimationFrame(tick)
  }

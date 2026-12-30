@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {atmos,sunDir} from './engine'
+import {surfaceState} from './materials'
 
 // Software rasterizer for browsers without WebGL2. The scene, instancing,
 // perspective camera and animations are shared with the hardware renderer.
@@ -7,9 +8,11 @@ const model=new T.Matrix4(),view=new T.Matrix4(),frustum=new T.Frustum()
 const instance=new T.Matrix4(),bounds=new T.Sphere(),color=new T.Color(),light=new T.Vector3()
 const lowSphere=new T.SphereGeometry(.5,6,4),box=new T.BoxGeometry()
 const textures=new WeakMap()
+const buffer=document.createElement('canvas')
+const output=buffer.getContext('2d',{alpha:false})
 let W,H,focal,frame,pixels,depth,ctx
 let verts=new Float32Array(4096)
-let red,green,blue,texture,unlit
+let red,green,blue,texture,unlit,side
 const near=.09
 function sampleMap(map){
  const image=map.image
@@ -51,7 +54,7 @@ function triangle(i,j,k){
  const top=Math.max(0,Math.ceil(Math.min(ay,by,cy))),end=Math.min(H,Math.ceil(Math.max(ay,by,cy)))
  if(top>=end||Math.min(ax,bx,cx)>=W||Math.max(ax,bx,cx)<0)return
  const dx=bx-ax,dy=by-ay,ex=cx-ax,ey=cy-ay,area=dx*ey-dy*ex
- if(Math.abs(area)<.14)return
+ if(Math.abs(area)<.14||(side===T.FrontSide&&area>0)||(side===T.BackSide&&area<0))return
  const x=p[j]-p[i],y=p[j+1]-p[i+1],z=p[i+2]-p[j+2]
  const u=p[k]-p[i],v=p[k+1]-p[i+1],w=p[i+2]-p[k+2]
  const nx=y*w-z*v,ny=z*u-x*w,nz=x*v-y*u
@@ -83,8 +86,9 @@ function triangle(i,j,k){
 }
 function draw(o,camera,range){
  const m=o.material,geo=o.geometry
- if(!o.isMesh||!m.color||m.opacity<.5||!m.visible||!frustum.intersectsObject(o))return
+ if(!o.isMesh||!m.color||m.opacity<.5||!m.visible||o.frustumCulled&&!frustum.intersectsObject(o))return
  if(!geo.boundingSphere)geo.computeBoundingSphere()
+ side=m.side
  const count=o.isInstancedMesh?o.count:1
  for(let n=0;n<count;n++){
   if(o.isInstancedMesh){o.getMatrixAt(n,instance);model.multiplyMatrices(o.matrixWorld,instance)}
@@ -104,14 +108,28 @@ function draw(o,camera,range){
   unlit=m.isMeshBasicMaterial||m.emissiveIntensity>0&&m.emissive?.getHex()>0
   color.convertLinearToSRGB()
   red=color.r*255;green=color.g*255;blue=color.b*255
-  texture=m.map&&uv?sampleMap(m.map):null
+  const brick=m.userData.look==='brick'&&!m.map&&dist-bounds.radius<65
+  texture=brick?sampleMap(surfaceState.brickTex.value):m.map&&uv?sampleMap(m.map):null
+  if(brick){red=232;green=168;blue=154}
+  const world=model.elements
   const rx=m.map?.repeat.x||1,ry=m.map?.repeat.y||1
   for(let l=0,q=10;l<pos.count;l++,q+=5){
    const x=pos.getX(l),y=pos.getY(l),z=pos.getZ(l)
    p[q]=x*e[0]+y*e[4]+z*e[8]+e[12]
    p[q+1]=x*e[1]+y*e[5]+z*e[9]+e[13]
    p[q+2]=-(x*e[2]+y*e[6]+z*e[10]+e[14])
-   if(texture){p[q+3]=uv.getX(l)*rx;p[q+4]=uv.getY(l)*ry}
+   if(brick){
+    const wx=x*world[0]+y*world[4]+z*world[8]+world[12]
+    const wy=x*world[1]+y*world[5]+z*world[9]+world[13]
+    const wz=x*world[2]+y*world[6]+z*world[10]+world[14]
+    const normal=shape.attributes.normal
+    const nx=normal.getX(l),ny=normal.getY(l),nz=normal.getZ(l)
+    const dx=world[0]*nx+world[4]*ny+world[8]*nz
+    const dz=world[2]*nx+world[6]*ny+world[10]*nz
+    const axis=Math.sqrt(dx*dx+dz*dz)
+    p[q+3]=axis>.0001?(wx*dz-wz*dx)/(axis*5):wx/5
+    p[q+4]=(axis>.0001?wy:wz)/4
+   }else if(texture){p[q+3]=uv.getX(l)*rx;p[q+4]=uv.getY(l)*ry}
   }
   const end=Math.min(idx?.length??pos.count,shape.drawRange.start+shape.drawRange.count)
   for(let l=shape.drawRange.start;l+2<end;l+=3){
@@ -120,9 +138,9 @@ function draw(o,camera,range){
   }
  }
 }
-export function software3D(canvas,scene,camera,range){
- if(W!==canvas.width||H!==canvas.height){
-  W=canvas.width;H=canvas.height
+export function software3D(canvas,scene,camera,range,width,height){
+ if(W!==width||H!==height){
+  W=buffer.width=width;H=buffer.height=height
   ctx=canvas.getContext('2d',{alpha:false})
   frame=ctx.createImageData(W,H);pixels=new Uint32Array(frame.data.buffer)
   depth=new Float32Array(W*H)
@@ -138,5 +156,6 @@ export function software3D(canvas,scene,camera,range){
   pixels.fill(rgb((95+135*h)*(1-night*.92),(158+59*h-gold*h*32)*(1-night*.87),(218-gold*h*68)*(1-night*.76)),y*W,(y+1)*W)
  }
  scene.traverseVisible(o=>{if(o.isMesh)draw(o,camera,range)})
- ctx.putImageData(frame,0,0)
+ output.putImageData(frame,0,0)
+ ctx.drawImage(buffer,0,0,canvas.width,canvas.height)
 }

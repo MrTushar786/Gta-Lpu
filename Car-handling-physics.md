@@ -2,7 +2,7 @@
 
 Use this physics specification for every 4-wheel vehicle (`Sports Car`, `SUV`, `Sedan`, `Ambulance`, `E-cart`, `Campus Bus`). Translate every physical law into **Three.js + `cannon-es` `RaycastVehicle`** running at a fixed `120 Hz` physics substep (`world.step(1/120, dt, 4)`), with zero frame-rate-dependent jumps, bounces, or runaway launches.
 
-## 1. Static Equilibrium, Center of Mass & Suspension
+## 1. Static Equilibrium, Center of Mass & Suspensions
 
 - **Exact Equilibrium Spawn (Zero Launch / Zero Drop):** Compute chassis spawn height directly from spring sag (`eqSag = g / (4 * stiffness)`) and wheel mount offset (`restChassisY = groundY + wheelRadius + (restLength - eqSag) - connLocalY`) so upward spring impulse equals gravity on Frame 0. Never spawn a vehicle with compressed springs or intersecting the ground collider.
 - **Center of Mass (`CoM`):** Keep the chassis collision box raised above ground clearance and lower the effective roll center using `rollInfluence` (`0.03–0.08`) rather than extreme raw torque, preventing rollover flips on sharp corners while preserving authentic body lean.

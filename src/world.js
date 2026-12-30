@@ -164,7 +164,7 @@ function theatre(){
  const paving=tex('grey_tiles',18,16,0xffe3ce);paving.userData.look='hard'
  const bronze=mat(0x986b47,{metalness:.72,roughness:.33})
  bronze.userData.look='metal'
- const reveals=new T.CylinderGeometry(1.31,1.31,.64,40,1,true)
+ const reveals=new T.CylinderGeometry(1.31,1.31,.64,18,1,true)
  const liner=mat(0x633421,{side:T.DoubleSide,metalness:.26,roughness:.54})
  liner.userData.look='metal'
  mesh(g,new T.PlaneGeometry(104,94,14,14),paving,0,.039,-7,1,1,1,false).rotation.x=-pi/2
@@ -202,10 +202,10 @@ function theatre(){
   for(let k=0;k<4;k++){
    const y=12.1+k*3.32
    mesh(frame,reveals,liner,0,y+1.74,.22).rotation.x=pi/2
-   ring(frame,bronze,0,y+1.74,.54,1.36,.084)
-   ring(frame,0xc68760,0,y+1.74,.435,1.48,.058)
-   box(frame,glass,0,y+1.61,-4.28,4.75,2.87,.12)
-   box(frame,lamp,0,y+2.96,-2.9,3.66,.05,.12)
+   ring(frame,bronze,0,y+1.74,.54,1.36,.084).castShadow=false
+   ring(frame,0xc68760,0,y+1.74,.435,1.48,.058).castShadow=false
+   box(frame,glass,0,y+1.61,-4.28,4.75,2.87,.12).castShadow=false
+   box(frame,lamp,0,y+2.96,-2.9,3.66,.05,.12).castShadow=false
    box(frame,0x684e40,0,y,-2,5.37,.26,4.1)
    box(frame,0x383835,0,y+1.12,-.33,5,.053,.056)
    for(let n=-3;n<=3;n++)box(frame,0x454443,n*.36,y+.63,-.32,.021,.64,.024)
@@ -524,13 +524,11 @@ function structure(key,n,style,poly){
    if(b>0)box(face,host?0xbbada1:steel,x-pitch/2,high/2,.159,.099,high,.12)
    if(host&&b%2===0)for(let k=1;k<n;k+=2){
     const y=3.42*k+2.45
-    box(face,0xc6b6a4,x+.9,y,.44,.94,.61,.46)
-    mesh(face,fan,dark,x+.79,y,.68).rotation.x=pi/2
-    for(let i=-2;i<=2;i++)box(face,steel,x+.79,y+i*.083,.7,.48,.024,.028)
-    rod(face,steel,[x+1.29,y-.19,.52],[x+1.52,y-.59,.19],.036)
+    box(face,0xc6b6a4,x+.9,y,.44,.94,.61,.46).castShadow=false
+    const fM=mesh(face,fan,dark,x+.79,y,.68);fM.rotation.x=pi/2;fM.castShadow=false
    }
    if((academic||style==='study')&&b%3===1){
-    for(let i=-1;i<=1;i++)box(face,0xb3673e,x+i*.42,high*.5+1.63,.56,.095,high-3.26,.85,.42)
+    box(face,0xb3673e,x,high*.5+1.63,.56,.26,high-3.26,.85,.42).castShadow=false
    }
    if(academic&&b%4===3)for(let k=1;k<n;k++){
     box(face,0x3d7d6b,x,3.42*k+.93,.5,pitch*.92,.86,.1)
@@ -545,8 +543,7 @@ function structure(key,n,style,poly){
    box(face,steel,0,high+.24,.14,L,.12,1.22)
    for(const s of [-1,1]){
     const u=s*(L*.5-.32)
-    cyl(face,steel,u,high*.5,.29,.091,high)
-    for(let i=1;i<n;i++)cyl(face,dark,u,i*3.42,.29,.12,.105)
+    cyl(face,steel,u,high*.5,.29,.091,high).castShadow=false
    }
    box(face,0xbeb099,0,high+.28,-4,5,.73,4)
    if(host)for(let i=0;i<3;i++)cyl(face,0x34363a,i*2-2,high+1.1,-4,.76,1.77)
@@ -819,7 +816,7 @@ function door(name,type,key,near,info){
   rod(g,steel,[s*2.48,5.52,.48],[s*2.48,3.72,2.14],.036)
   cyl(g,steel,s*.14,1.42,.62,.034,.72)
  }
- for(let i=-3;i<=3;i++)cyl(g,lamp,i*.8,3.46,1.86,.105,.046)
+ for(let i=-1;i<=1;i+=2)cyl(g,lamp,i*1.6,3.46,1.86,.11,.046).castShadow=false
  sign(g,name.toUpperCase(),0,4.2,2.16,5.6,.92,'#813833')
  floor(g,stone,0,.085,2.4,6,4.4)
  const p=place(name,type,w.x+w.nx*4.9,w.z+w.nz*4.9,info,w.dir)

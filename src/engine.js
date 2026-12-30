@@ -12,7 +12,7 @@ function createRenderer(){
  const canvas=$('view')
  if(new URLSearchParams(location.search).get('cpu')==='1')return null
  try{
-  const context=canvas.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'high-performance'})
+  const context=canvas.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'})
   if(context){
    const gl=new T.WebGLRenderer({canvas,context})
    gl.shadowMap.enabled=true
@@ -44,21 +44,7 @@ export const atmos={
   density:0.0022,
   inside:false,
 }
-export function resize(){
- if(!renderer){
-  const scale=Math.min(devicePixelRatio||1,768/innerWidth,432/innerHeight)
-  $('view').width=Math.round(innerWidth*scale)
-  $('view').height=Math.round(innerHeight*scale)
-  camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix()
-  return
- }
- // Allow up to crisp 4K UHD (3840x2160) on HiDPI/4K displays; DRS in perf.js adapts internal geometry scale
- const cap=Math.min(Math.max(devicePixelRatio||1,1),3840/Math.max(1,innerWidth),2160/Math.max(1,innerHeight))
- renderer.setPixelRatio(cap)
- renderer.setSize(innerWidth,innerHeight,false)
- camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix()
-}
-onresize=resize;resize()
+camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix()
 const loader=new T.TextureLoader()
 const textures={}
 let skySys
@@ -133,7 +119,7 @@ export function tex(id,x=1,y=1,color=0xffffff){
  }
  return mats.get(key)
 }
-const cube=new T.BoxGeometry(),round=new RoundedBoxGeometry(1,1,1,1,.16),sphere=new T.SphereGeometry(.5,10,8),cylinder=new T.CylinderGeometry(1,1,1,14),sheet=new T.PlaneGeometry()
+const cube=new T.BoxGeometry(),round=new RoundedBoxGeometry(1,1,1,1,.16),sphere=new T.SphereGeometry(.5,10,8),cylinder=new T.CylinderGeometry(1,1,1,8),sheet=new T.PlaneGeometry()
 export function group(parent,x=0,y=0,z=0,rot=0){
  const g=new T.Group();parent.add(g);g.position.set(x,y,z);g.rotation.y=rot;return g
 }
@@ -150,12 +136,12 @@ export const floor=(p,c,x,y,z,w,d)=>{const o=plane(p,c,x,y,z,w,d);o.rotation.x=-
 const rings=new Map()
 export function ring(p,c,x,y,z,r,t){
  let k=Math.round(t/r*1000)
- if(!rings.has(k))rings.set(k,new T.TorusGeometry(1,t/r,7,24))
+ if(!rings.has(k))rings.set(k,new T.TorusGeometry(1,t/r,5,16))
  return mesh(p,rings.get(k),c,x,y,z,r,r,r)
 }
 export function rod(p,c,a,b,r){
  const d=new T.Vector3(...b).sub(new T.Vector3(...a)),m=a.map((x,i)=>(x+b[i])/2)
- const o=cyl(p,c,...m,r,d.length());o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize());return o
+ const o=cyl(p,c,...m,r,d.length());o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize());o.castShadow=false;return o
 }
 const illuminated=[]
 export function sign(p,label,x,y,z,w,h,bg='#182734',fg='#fff',rot=0){
@@ -310,5 +296,72 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  if(sun.target.position.distanceToSquared(lastSunTarget)>.22||sun.position.distanceToSquared(lastSunPos)>.85||(shadowTick++%6===0&&sun.target.position.distanceToSquared(lastSunTarget)>.005)){
   lastSunTarget.copy(sun.target.position);lastSunPos.copy(sun.position)
   renderer.shadowMap.needsUpdate=true
+ }
+}
+// Share draws across animated students. Keep each bone in the original hierarchy
+// for poses and combat, and copy visible part transforms into compact GPU buffers.
+export function instanceCrowd(parent,people){
+ const groups=new Map(),actors=[],matrix=new T.Matrix4(),local=new T.Matrix4()
+ const tint=new T.Color(),frustum=new T.Frustum(),sphere=new T.Sphere()
+ for(const {root} of people){
+  const parts=[]
+  root.traverse(o=>{
+   if(!o.isInstancedMesh||o.material.map||o.material.transparent)return
+   const m=batchMaterial(o)
+   const key=o.geometry.id+':'+m.id+':'+o.castShadow
+   let group=groups.get(key)
+   if(!group){
+    group={source:o,material:m,total:0}
+    groups.set(key,group)
+   }
+   if(!o.geometry.boundingSphere)o.geometry.computeBoundingSphere()
+   for(let i=0;i<o.count;i++){
+    o.getMatrixAt(i,local)
+    tint.copy(o.material.color)
+    if(o.instanceColor)o.getColorAt(i,tint)
+    parts.push({o,group,local:local.clone(),color:tint.clone(),radius:o.geometry.boundingSphere.radius*local.getMaxScaleOnAxis()})
+   }
+   group.total+=o.count
+   o.visible=false
+  })
+  actors.push({root,parts})
+ }
+ for(const group of groups.values()){
+  const {source,material,total}=group
+  const mesh=new T.InstancedMesh(source.geometry,material,total)
+  mesh.frustumCulled=false
+  mesh.castShadow=source.castShadow;mesh.receiveShadow=true
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+  mesh.setColorAt(0,tint);mesh.instanceColor.setUsage(T.DynamicDrawUsage)
+  group.mesh=mesh;parent.add(mesh)
+ }
+ return (camera,height)=>{
+  camera.updateMatrixWorld()
+  frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+  const focal=height*.5*camera.projectionMatrix.elements[5]
+  for(const {mesh} of groups.values())mesh.count=0
+  for(const {root,parts} of actors){
+   if(!root.visible)continue
+   sphere.center.copy(root.position);sphere.center.y+=1;sphere.radius=1.6
+   if(!frustum.intersectsSphere(sphere))continue
+   const threshold=camera.position.distanceTo(sphere.center)*1.1/focal
+   root.updateMatrixWorld()
+   for(const part of parts){
+    if(part.radius<threshold)continue
+    const mesh=part.group.mesh
+    matrix.multiplyMatrices(part.o.matrixWorld,part.local)
+    mesh.setMatrixAt(mesh.count,matrix)
+    mesh.setColorAt(mesh.count++,part.color)
+   }
+  }
+  for(const {mesh} of groups.values()){
+   mesh.visible=mesh.count>0
+   if(!mesh.visible)continue
+   for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
+    attr.clearUpdateRanges()
+    attr.addUpdateRange(0,mesh.count*attr.itemSize)
+    attr.needsUpdate=true
+   }
+  }
  }
 }

@@ -146,13 +146,10 @@ export function finish(material,kind,{local=false}={}){
       vec3 pTint=isBrick?mix(vec3(1.),clamp(pCol/max(pLum,0.03),0.72,1.28),0.34):vec3(1.);
       diffuseColor.rgb*=mix(vec3(1.),pNorm*pTint,sPhoto.y);
       sRough+=(1.-pNorm)*(isBrick?.26:.18);
-      // Real photographic brick/stone edge bump slopes faded past ~52m for crisp 4K + 60 FPS headroom
-      if(vDistSq<2704.){
-       float pFade=1.-smoothstep(26.,52.,sqrt(vDistSq));
-       float eps=isBrick?0.0055:0.007;
-       float pLx=isBrick?dot(texture2D(surfBrickTex,pUv+vec2(eps,0.)).rgb,vec3(.2126,.7152,.0722))/0.289:dot(texture2D(surfTileTex,pUv+vec2(eps,0.)).rgb,vec3(.2126,.7152,.0722))/0.123;
-       float pLy=isBrick?dot(texture2D(surfBrickTex,pUv+vec2(0.,eps)).rgb,vec3(.2126,.7152,.0722))/0.289:dot(texture2D(surfTileTex,pUv+vec2(0.,eps)).rgb,vec3(.2126,.7152,.0722))/0.123;
-       sSlope+=clamp(vec2(pLum/(isBrick?0.289:0.123)-pLx,pLum/(isBrick?0.289:0.123)-pLy)*3.4,-1.2,1.2)*pFade;
+      // Single-fetch photographic bump using GPU quad derivatives (3x fewer 1024x1024 fetches!)
+      if(vDistSq<1600.){
+       float pFade=1.-smoothstep(18.,40.,sqrt(vDistSq));
+       sSlope+=clamp(vec2(-dFdx(pNorm),-dFdy(pNorm))*14.,-1.2,1.2)*pFade;
       }
      }
      if(sPhoto.z>.5){
@@ -210,9 +207,9 @@ export function finish(material,kind,{local=false}={}){
       float rust=smoothstep(.63,.74,mid.r+(grit.b-.5)*.55)*sC.z;
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.075,.025)*(.6+grit.g),rust);sRough+=rust*.42;sMetal=rust*.82;
      }
-     // Distance-fade high-frequency normal perturbation past ~52m on buildings (28m local cars)
-     if(sA.w>0.&&vDistSq<${local?'784.':'2704.'}){
-      float sFade=1.-smoothstep(${local?'12.,28.':'26.,52.'},sqrt(vDistSq));
+     // Skip redundant surfSlope fetches when photo texture slopes already drive relief
+     if(sA.w>0.&&vDistSq<${local?'784.':'1600.'}&&(sPhoto.x<.5||surfHasPhoto<.5)){
+      float sFade=1.-smoothstep(${local?'12.,28.':'20.,40.'},sqrt(vDistSq));
       sSlope+=((texture2D(surfSlope,q/(sA.x*${local?'.22':'1.85'})).rg*2.-1.)+(texture2D(surfSlope,q/(sA.x*7.6)).ba*2.-1.)*${local?'.25':'.85'})*sFade;
      }
     }`)
@@ -254,7 +251,7 @@ export function finish(material,kind,{local=false}={}){
     }
     #include <opaque_fragment>`)
  }
- material.customProgramCacheKey=()=>local?'finish-local-v7':'finish-v7'
+ material.customProgramCacheKey=()=>local?'finish-local-v9':'finish-v9'
  return material
 }
 

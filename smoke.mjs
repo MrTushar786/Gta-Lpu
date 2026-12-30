@@ -19,6 +19,7 @@ let browser
 try{
  browser=await chromium.launch({channel:process.env.GAME_BROWSER||undefined,args:gpu?[]:['--disable-webgl']})
  const page=await browser.newPage({viewport:{width:1280,height:720}})
+ await page.addInitScript(()=>localStorage.setItem('LPU.v1',JSON.stringify({quality:'low',vsr4k:false,mirror:false,graphicsConfigured:true,xp:120})))
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message))
  const click=name=>page.getByRole('button',{name}).first().click()
@@ -26,7 +27,10 @@ try{
  await page.locator('#zone').waitFor({timeout:60000})
  const mode=await page.locator('#perfHud').innerText()
  assert.equal(mode.includes('Software 3D'),!gpu,mode)
+ assert.deepEqual(await page.locator('#view').evaluate(c=>[c.width,c.height]),gpu?[3840,2160]:[1280,720])
+ assert.equal(await page.locator('#xp').innerText(),'120 XP')
  await page.locator('#pause').click()
+ assert.equal(await page.getByText('Graphics & FPS').count(),0)
  await click('Resume')
  await page.locator('#radar').click()
  await click('Block 34')

@@ -199,7 +199,8 @@ export function createSkySystem(renderer, scene, panorama) {
     fog: false,
   })
   const dome = new T.Mesh(new T.SphereGeometry(720, 64, 32), skyMat)
-  dome.renderOrder = -100
+  // Shade clouds only where the opaque campus left the depth buffer clear.
+  dome.renderOrder = 100
   dome.frustumCulled = false
   scene.add(dome)
 
