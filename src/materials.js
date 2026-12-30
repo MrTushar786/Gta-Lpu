@@ -147,8 +147,8 @@ export function finish(material,kind,{local=false}={}){
       diffuseColor.rgb*=mix(vec3(1.),pNorm*pTint,sPhoto.y);
       sRough+=(1.-pNorm)*(isBrick?.26:.18);
       // Single-fetch photographic bump using GPU quad derivatives (3x fewer 1024x1024 fetches!)
-      if(vDistSq<1600.){
-       float pFade=1.-smoothstep(18.,40.,sqrt(vDistSq));
+      if(vDistSq<2704.){
+       float pFade=1.-smoothstep(24.,52.,sqrt(vDistSq));
        sSlope+=clamp(vec2(-dFdx(pNorm),-dFdy(pNorm))*14.,-1.2,1.2)*pFade;
       }
      }
@@ -251,7 +251,7 @@ export function finish(material,kind,{local=false}={}){
     }
     #include <opaque_fragment>`)
  }
- material.customProgramCacheKey=()=>local?'finish-local-v9':'finish-v9'
+ material.customProgramCacheKey=()=>local?'finish-local-v10':'finish-v10'
  return material
 }
 

@@ -1,4 +1,4 @@
-import React,{memo} from 'react'
+import React,{memo,useState} from 'react'
 import {Icon} from './Icon'
 import {hudState,controls} from './interface'
 
@@ -38,9 +38,14 @@ function Vehicle({state:h}){
 
 export function Hud({paused}){
  const h=hudState.useValue()
+ const [warnClosed,setWarnClosed]=useState(false)
  return <>
   <div id="shade" hidden={h.view}/>
   <div id="hud" hidden={paused||h.view}>
+   {h.cpuWarning&&!warnClosed&&<div id="gpuWarn" role="status">
+    <span>⚠ {h.cpuWarning}</span>
+    <button aria-label="Dismiss warning" onClick={()=>setWarnClosed(true)}><Icon name="close"/></button>
+   </div>}
    <div id="brand" className="row"><div id="logo">LPU</div><div><b>CAMPUS LIFE</b><small>PHAGWARA, IN</small></div></div>
    <div className="row" id="right">
     <button id="status" className="glass" onClick={()=>controls.record()}>

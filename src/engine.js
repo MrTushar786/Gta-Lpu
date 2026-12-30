@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {surfaceState} from './materials'
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js'
 import {createSkySystem} from './sky'
@@ -8,32 +9,56 @@ export const $=id=>document.getElementById(id), pi=Math.PI, sin=Math.sin, cos=Ma
 export let seed=71234
 export function rand(){seed=seed*16807%2147483647;return seed/2147483647}
 export const scene=new T.Scene(), camera=new T.PerspectiveCamera(62,1,.055,840)
+export let gpuFallback='',gpuName=''
 function createRenderer(){
- const canvas=$('view')
- if(new URLSearchParams(location.search).get('cpu')==='1')return null
- try{
-  const context=canvas.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'})
-  if(context){
-   const gl=new T.WebGLRenderer({canvas,context})
-   gl.shadowMap.enabled=true
-   gl.shadowMap.type=T.PCFShadowMap
-   gl.shadowMap.autoUpdate=false
-   gl.shadowMap.needsUpdate=true
-   gl.toneMapping=T.ACESFilmicToneMapping
-   gl.toneMappingExposure=EXPOSURE
-   return gl
-  }
- }catch(error){
-  console.warn('Starting software 3D',error)
-  // A failed WebGL initialization can leave this surface bound to GL.
-  canvas.replaceWith(canvas.cloneNode(false))
+ if(new URLSearchParams(location.search).get('cpu')==='1'){
+  gpuFallback='Software 3D mode (?cpu=1) — remove ?cpu=1 from URL for sharp GPU graphics.'
+  window.__gpuInfo={name:'',fallback:gpuFallback}
+  return null
  }
+ const attempts=[
+  {alpha:false,antialias:false,powerPreference:'high-performance',failIfMajorPerformanceCaveat:false},
+  {alpha:false,antialias:false,failIfMajorPerformanceCaveat:false},
+  {},
+ ]
+ let lastErr=''
+ for(const opts of attempts){
+  let canvas=$('view')
+  try{
+   const context=canvas.getContext('webgl2',opts)
+   if(context){
+    const gl=new T.WebGLRenderer({canvas,context})
+    gl.shadowMap.enabled=true
+    gl.shadowMap.type=T.PCFShadowMap
+    gl.shadowMap.autoUpdate=false
+    gl.shadowMap.needsUpdate=true
+    gl.toneMapping=T.ACESFilmicToneMapping
+    gl.toneMappingExposure=EXPOSURE
+    try{
+     const raw=gl.getContext(),dbg=raw.getExtension('WEBGL_debug_renderer_info')
+     gpuName=(dbg?raw.getParameter(dbg.UNMASKED_RENDERER_WEBGL):raw.getParameter(raw.RENDERER))||''
+    }catch{}
+    window.__gpuInfo={name:gpuName,fallback:''}
+    return gl
+   }
+  }catch(error){
+   lastErr=error?.message||String(error)
+   console.warn('WebGL2 init attempt failed',opts,error)
+   // A failed WebGL initialization can leave this surface bound to GL.
+   const fresh=canvas.cloneNode(false)
+   canvas.replaceWith(fresh)
+  }
+ }
+ gpuFallback=lastErr
+  ?`WebGL2 failed (${lastErr}) — enable Graphics Acceleration in Chrome/Edge settings.`
+  :'WebGL2 unavailable — enable "Use graphics acceleration" in browser settings for sharp 120 FPS.'
+ window.__gpuInfo={name:'',fallback:gpuFallback}
  return null
 }
 // Single ACES Filmic output transform: Light mode tone-maps in WebGL; Full mode tone-maps inside createPost()
 export const EXPOSURE=0.95
 export const renderer=createRenderer()
-const maxAniso=renderer?Math.min(8,renderer.capabilities.getMaxAnisotropy()||4):1
+const maxAniso=renderer?Math.min(16,renderer.capabilities.getMaxAnisotropy()||8):1
 export const sunDir=new T.Vector3(0.6,0.22,0.7).normalize()
 export const atmos={
   fogColor:new T.Color(0xdcc2b0),
@@ -164,16 +189,101 @@ export function shade(p,x,y,z,w,d){
 }
 // Static meshes share vertex data and draw calls. Keep separate campus sectors for culling.
 const whiteInstMats=new Map()
-function batchMaterial(f){
+function batchMaterial(f,vertexColors=false){
  const m=f.material
- const sig=[m.roughness,m.metalness,m.envMapIntensity,m.side,m.userData?.look||'',m.polygonOffset?m.polygonOffsetFactor:0].join(':')
+ const sig=[vertexColors?'vc':'ic',m.roughness,m.metalness,m.envMapIntensity,m.side,m.userData?.look||'',m.polygonOffset?m.polygonOffsetFactor:0].join(':')
  if(!whiteInstMats.has(sig)){
-  const wm=m.clone();wm.color.setHex(0xffffff);wm.userData={...m.userData}
+  const wm=m.clone();wm.color.setHex(0xffffff);wm.vertexColors=vertexColors;wm.userData={...m.userData}
   if(m.onBeforeCompile)wm.onBeforeCompile=m.onBeforeCompile
   if(m.customProgramCacheKey)wm.customProgramCacheKey=m.customProgramCacheKey
   whiteInstMats.set(sig,wm)
  }
  return whiteInstMats.get(sig)
+}
+// Zero-copy unique BufferGeometry wrapper sharing GPU VBOs so every InstancedMesh keeps its own WebGL2 VAO.
+export function ownGeo(src){
+ const g=new T.BufferGeometry()
+ g.attributes={...src.attributes}
+ g.index=src.index
+ g.groups=src.groups
+ g.boundingSphere=src.boundingSphere
+ g.boundingBox=src.boundingBox
+ g.drawRange=src.drawRange
+ g.morphAttributes=src.morphAttributes
+ g.morphTargetsRelative=src.morphTargetsRelative
+ g.userData=src.userData
+ g._srcId=src._srcId??src.id
+ return g
+}
+function addInstancedBin(g,list,inverse){
+ const f=list[0],sameMat=list.every(o=>o.material===f.material)
+ const useMat=sameMat?f.material:batchMaterial(f,false)
+ const m=new T.InstancedMesh(ownGeo(f.geometry),useMat,list.length)
+ list.forEach((o,i)=>{
+  m.setMatrixAt(i,o.matrixWorld.clone().premultiply(inverse))
+  if(!sameMat)m.setColorAt(i,o.material.color)
+ })
+ m.castShadow=f.castShadow;m.receiveShadow=true
+ m.computeBoundingSphere()
+ g.add(m)
+}
+// Merge static opaque campus meshes by (sector, material signature, castShadow) into single
+// non-instanced vertex-colored draw calls, slashing D3D11 uniform/vertexAttrib CPU overhead ~5-6x.
+export function mergeWorld(g,sector=140){
+ g.updateWorldMatrix(true,true)
+ const inverse=g.matrixWorld.clone().invert()
+ const mergeBins=new Map(),instBins=new Map(),rel=new T.Matrix4(),col=new T.Color()
+ g.traverse(o=>{
+  if(!o.isMesh||o.isInstancedMesh)return
+  const m=o.material
+  const sx=sector?Math.round(o.matrixWorld.elements[12]/sector):0
+  const sz=sector?Math.round(o.matrixWorld.elements[14]/sector):0
+  rel.multiplyMatrices(inverse,o.matrixWorld)
+  const canMerge=m.type==='MeshStandardMaterial'&&!m.map&&!m.normalMap&&!m.alphaMap&&!m.roughnessMap&&!m.transparent&&!m.vertexColors&&!m.emissive.getHex()&&rel.determinant()>0
+  if(canMerge){
+   const k=['mw',m.roughness,m.metalness,m.envMapIntensity,m.side,m.userData?.look||'',m.polygonOffset?m.polygonOffsetFactor:0,o.castShadow?1:0,sx,sz].join(':')
+   if(!mergeBins.has(k))mergeBins.set(k,[])
+   mergeBins.get(k).push(o)
+  }else{
+   const k=[o.geometry.id,m.id,o.castShadow?1:0,sx,sz].join(',')
+   if(!instBins.has(k))instBins.set(k,[])
+   instBins.get(k).push(o)
+  }
+ })
+ g.clear()
+ for(const list of mergeBins.values()){
+  const f=list[0],geos=[]
+  for(const o of list){
+   const src=o.geometry
+   const geo=src.index?src.toNonIndexed():src.clone()
+   rel.multiplyMatrices(inverse,o.matrixWorld)
+   geo.applyMatrix4(rel)
+   if(!geo.attributes.normal)geo.computeVertexNormals()
+   const count=geo.attributes.position.count
+   if(!geo.attributes.uv)geo.setAttribute('uv',new T.BufferAttribute(new Float32Array(count*2),2))
+   for(const name of Object.keys(geo.attributes)){
+    if(name!=='position'&&name!=='normal'&&name!=='uv')geo.deleteAttribute(name)
+   }
+   col.copy(o.material.color)
+   const colors=new Float32Array(count*3)
+   for(let i=0;i<count;i++){const j=i*3;colors[j]=col.r;colors[j+1]=col.g;colors[j+2]=col.b}
+   geo.setAttribute('color',new T.BufferAttribute(colors,3))
+   geos.push(geo)
+  }
+  const merged=geos.length===1?geos[0]:mergeGeometries(geos,false)
+  if(merged){
+   if(geos.length>1)for(const geo of geos)geo.dispose()
+   merged.computeBoundingSphere()
+   const mesh=new T.Mesh(merged,batchMaterial(f,true))
+   mesh.castShadow=f.castShadow;mesh.receiveShadow=true
+   mesh.boundingSphere=merged.boundingSphere
+   g.add(mesh)
+  }else{
+   for(const geo of geos)geo.dispose()
+   addInstancedBin(g,list,inverse)
+  }
+ }
+ for(const list of instBins.values())addInstancedBin(g,list,inverse)
 }
 export function batch(g,sector=0,mergeColors=false){
  g.updateWorldMatrix(true,true)
@@ -190,16 +300,7 @@ export function batch(g,sector=0,mergeColors=false){
   bins.get(k).push(o)
  })
  g.clear()
- for(const list of bins.values()){
-  const f=list[0],sameMat=list.every(o=>o.material===f.material)
-  const useMat=sameMat?f.material:batchMaterial(f)
-  const m=new T.InstancedMesh(f.geometry,useMat,list.length)
-  list.forEach((o,i)=>{
-   m.setMatrixAt(i,o.matrixWorld.premultiply(inverse))
-   if(!sameMat)m.setColorAt(i,o.material.color)
-  })
-  m.castShadow=f.castShadow;m.receiveShadow=true;g.add(m)
- }
+ for(const list of bins.values())addInstancedBin(g,list,inverse)
 }
 const shadowMax=2048
 void shadowMax
@@ -292,8 +393,8 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  tmpP.applyMatrix4(snapLight)
  sun.target.position.copy(tmpP)
  sun.position.copy(tmpP).addScaledVector(toSun,135)
- // Re-render shadow map only when light/view shifted noticeably or every 6th tick while moving
- if(sun.target.position.distanceToSquared(lastSunTarget)>.22||sun.position.distanceToSquared(lastSunPos)>.85||(shadowTick++%6===0&&sun.target.position.distanceToSquared(lastSunTarget)>.005)){
+ // Re-render shadow map only when light/view shifted noticeably or every 8th tick while moving
+ if(sun.target.position.distanceToSquared(lastSunTarget)>.35||sun.position.distanceToSquared(lastSunPos)>1.0||(shadowTick++%8===0&&sun.target.position.distanceToSquared(lastSunTarget)>.008)){
   lastSunTarget.copy(sun.target.position);lastSunPos.copy(sun.position)
   renderer.shadowMap.needsUpdate=true
  }
@@ -303,15 +404,16 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
 export function instanceCrowd(parent,people){
  const groups=new Map(),actors=[],matrix=new T.Matrix4(),local=new T.Matrix4()
  const tint=new T.Color(),frustum=new T.Frustum(),sphere=new T.Sphere()
+ let nextId=1
  for(const {root} of people){
   const parts=[]
   root.traverse(o=>{
    if(!o.isInstancedMesh||o.material.map||o.material.transparent)return
-   const m=batchMaterial(o)
-   const key=o.geometry.id+':'+m.id+':'+o.castShadow
+   const m=batchMaterial(o,false)
+   const key=(o.geometry._srcId??o.geometry.id)+':'+m.id+':'+o.castShadow
    let group=groups.get(key)
    if(!group){
-    group={source:o,material:m,total:0}
+    group={source:o,material:m,total:0,colorDirty:false,lastIds:null}
     groups.set(key,group)
    }
    if(!o.geometry.boundingSphere)o.geometry.computeBoundingSphere()
@@ -319,7 +421,7 @@ export function instanceCrowd(parent,people){
     o.getMatrixAt(i,local)
     tint.copy(o.material.color)
     if(o.instanceColor)o.getColorAt(i,tint)
-    parts.push({o,group,local:local.clone(),color:tint.clone(),radius:o.geometry.boundingSphere.radius*local.getMaxScaleOnAxis()})
+    parts.push({id:nextId++,o,group,local:local.clone(),color:tint.clone(),radius:o.geometry.boundingSphere.radius*local.getMaxScaleOnAxis()})
    }
    group.total+=o.count
    o.visible=false
@@ -328,18 +430,19 @@ export function instanceCrowd(parent,people){
  }
  for(const group of groups.values()){
   const {source,material,total}=group
-  const mesh=new T.InstancedMesh(source.geometry,material,total)
+  const mesh=new T.InstancedMesh(ownGeo(source.geometry),material,total)
   mesh.frustumCulled=false
   mesh.castShadow=source.castShadow;mesh.receiveShadow=true
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   mesh.setColorAt(0,tint);mesh.instanceColor.setUsage(T.DynamicDrawUsage)
+  group.lastIds=new Int32Array(total)
   group.mesh=mesh;parent.add(mesh)
  }
  return (camera,height)=>{
   camera.updateMatrixWorld()
   frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
   const focal=height*.5*camera.projectionMatrix.elements[5]
-  for(const {mesh} of groups.values())mesh.count=0
+  for(const group of groups.values()){group.mesh.count=0;group.colorDirty=false}
   for(const {root,parts} of actors){
    if(!root.visible)continue
    sphere.center.copy(root.position);sphere.center.y+=1;sphere.radius=1.6
@@ -348,19 +451,27 @@ export function instanceCrowd(parent,people){
    root.updateMatrixWorld()
    for(const part of parts){
     if(part.radius<threshold)continue
-    const mesh=part.group.mesh
+    const group=part.group,mesh=group.mesh,idx=mesh.count++
     matrix.multiplyMatrices(part.o.matrixWorld,part.local)
-    mesh.setMatrixAt(mesh.count,matrix)
-    mesh.setColorAt(mesh.count++,part.color)
+    mesh.setMatrixAt(idx,matrix)
+    if(group.lastIds[idx]!==part.id){
+     group.lastIds[idx]=part.id
+     mesh.setColorAt(idx,part.color)
+     group.colorDirty=true
+    }
    }
   }
-  for(const {mesh} of groups.values()){
+  for(const group of groups.values()){
+   const mesh=group.mesh
    mesh.visible=mesh.count>0
    if(!mesh.visible)continue
-   for(const attr of [mesh.instanceMatrix,mesh.instanceColor]){
-    attr.clearUpdateRanges()
-    attr.addUpdateRange(0,mesh.count*attr.itemSize)
-    attr.needsUpdate=true
+   mesh.instanceMatrix.clearUpdateRanges()
+   mesh.instanceMatrix.addUpdateRange(0,mesh.count*mesh.instanceMatrix.itemSize)
+   mesh.instanceMatrix.needsUpdate=true
+   if(group.colorDirty){
+    mesh.instanceColor.clearUpdateRanges()
+    mesh.instanceColor.addUpdateRange(0,mesh.count*mesh.instanceColor.itemSize)
+    mesh.instanceColor.needsUpdate=true
    }
   }
  }

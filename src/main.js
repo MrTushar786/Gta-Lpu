@@ -1,6 +1,6 @@
 import views from '../views.json'
 import {software3D} from './software3d'
-import {T,instanceCrowd,scene,camera,renderer,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
+import {T,instanceCrowd,scene,camera,renderer,gpuFallback,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
 import {surfaceState} from './materials'
 import {createGrass} from './flora'
 import {createPost,createUpscaler,createDust,createTracks,reflect,beamLight,inPuddle} from './fx'
@@ -16,7 +16,7 @@ const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer
 let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle,splashCd=0,traffic=null
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',sound=true
 const sfx=createAudioEngine()
-let data={xp:0,stamps:[],club:'',best:0,quality:'balanced',vsr4k:false,mirror:null,hero:'ashok',outfit:{}}
+let data={xp:0,stamps:[],club:'',best:0,quality:'balanced',vsr4k:true,v4kDefault:0,mirror:null,hero:'ashok',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
@@ -26,9 +26,13 @@ const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:
 const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
 const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),introPos=new T.Vector3()
 let reflectList=null
-try{Object.assign(data,JSON.parse(localStorage.getItem('LPU.v1')))}catch{}
+try{
+ const saved=JSON.parse(localStorage.getItem('LPU.v1'))
+ if(saved){Object.assign(data,saved);if(!saved.v4kDefault){data.vsr4k=true;data.v4kDefault=1}}
+}catch{}
 if(!PRESETS[data.quality])data.quality='balanced'
-if(typeof data.vsr4k!=='boolean')data.vsr4k=false
+if(typeof data.vsr4k!=='boolean')data.vsr4k=true
+if(!data.v4kDefault)data.v4kDefault=1
 if(data.mirror===undefined)data.mirror=null
 if(!leaders[data.hero])data.hero='ashok'
 data.outfit||={}
@@ -132,7 +136,7 @@ function pause(){
  opt('Controls & activities','?',help)
  opt('Campus record','XP',record)
  if(renderer)opt('Graphics & FPS',PRESETS[data.quality].label,()=>{
-  panel('Graphics & FPS','Choose a preset for locked 60 FPS. Native display resolution runs fastest; enable 4K VSR or Live Reflections only on strong GPUs.')
+  panel('Graphics & FPS','Targets 120 FPS (auto-locks 60 FPS on 60 Hz displays). Native resolution looks sharpest; enable 4K VSR or Live Reflections on RTX-class GPUs.')
   for(const k of PRESET_ORDER)opt(PRESETS[k].label,PRESETS[k].note,()=>{
    data.quality=k;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
   },data.quality===k?'active':'')
@@ -140,7 +144,7 @@ function pause(){
    data.vsr4k=!data.vsr4k;perf?.set4k(data.vsr4k);save();close();toast('4K VSR: '+(data.vsr4k?'On':'Off'))
   },data.vsr4k?'active':'')
   const mirNow=perf?perf.mirror:PRESETS[data.quality].mirror
-  opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 60 FPS)',()=>{
+  opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 120 FPS)',()=>{
    data.mirror=!mirNow;perf?.setMirror(data.mirror);save();close();toast('Live reflections: '+(data.mirror?'On':'Fast IBL'))
   },mirNow?'active':'')
  })
@@ -884,8 +888,8 @@ function graphics(){
  if(!indoor){
   const cull=postcard?620:qcfg.cullDist
   for(let i=0;i<fixed.children.length;i++){
-   const o=fixed.children[i],b=o.boundingSphere
-   o.visible=b.center.distanceTo(camera.position)-b.radius<cull
+   const o=fixed.children[i],b=o.boundingSphere||o.geometry?.boundingSphere
+   if(b)o.visible=b.center.distanceTo(camera.position)-b.radius<cull
   }
   for(let i=0;i<rides.length;i++){
    const r=rides[i]
@@ -911,8 +915,13 @@ function graphics(){
   reflectList||=[...fixed.children,...flora.meshes]
   reflect(scene,camera,reflectList,t,true,[grass.mesh,dust.points],reach)
  }else reflect(scene,camera,[],t,false)
- const sharpAmt=clamp((qcfg.sharp||.13)+(1-perf.scale)*.08,.06,.22)
+ const sharpAmt=clamp((qcfg.sharp||.15)+(perf.outW>=3200?.03:0)+(1-perf.scale)*.05,.08,.24)
  if(!qcfg.post){
+  if(perf.direct){
+   renderer.setRenderTarget(null)
+   renderer.render(scene,camera)
+   return
+  }
   upscale(scene,camera,inW,inH,{speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,sharpness:sharpAmt})
   return
  }
@@ -976,7 +985,8 @@ async function boot(){
   $('view').addEventListener('webglcontextlost',()=>fail('Graphics connection lost. Restart in software 3D.'))
   post=createPost();upscale=createUpscaler();grass=createGrass(campus,surfaceAt)
  }
- perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:60,force4k:data.vsr4k,mirrorOverride:data.mirror})
+ perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:120,force4k:data.vsr4k,mirrorOverride:data.mirror})
+ if(!renderer)hudState.patch({cpuWarning:gpuFallback||'Software 3D active — enable Graphics Acceleration in browser settings for sharp 120 FPS.'})
  addEventListener('resize',perf.onResize)
  addEventListener('visibilitychange',perf.reset)
  shadow=shade(scene,0,.09,0,1.5,1.1)

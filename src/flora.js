@@ -3,6 +3,7 @@
 import * as T from 'three'
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js'
 import {data,octaves} from './materials'
+import {ownGeo} from './engine'
 
 let seed=1973
 const r=()=>(seed=seed*48271%2147483647)/2147483647
@@ -230,7 +231,7 @@ export function createFlora(parent){
      const p=prototypes[kind]
      for(const [geometry,material,into,leafy] of [[p.wood,p.bark,sector.near],[p.leaves,p.leaf,sector.near,true],[p.farWood,p.bark,sector.far],[p.farLeaves,p.leaf,sector.far,true]]){
       if(!geometry)continue
-      const mesh=new T.InstancedMesh(geometry,material,list.length)
+      const mesh=new T.InstancedMesh(ownGeo(geometry),material,list.length)
       list.forEach((t,n)=>{
        const h=Math.abs(Math.sin(t.x*12.9898+t.z*78.233)*43758.5453)%1
        matrix.compose(v3(t.x,t.y,t.z),turn.setFromAxisAngle(up,h*pi*2),v3(t.scale,t.scale*t.flat*(.92+h*.16),t.scale))

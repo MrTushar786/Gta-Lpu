@@ -333,22 +333,63 @@ vec3 gtaAcesFilmic(vec3 color,float exposure){
  color=ACESOutputMat*color;
  return clamp(color,0.0,1.0);
 }
-// Reversible HDR Reinhard curve keeps FSR/RCAS spatial edge sharpening free of sun/lamp haloing
+// Reversible HDR Reinhard curve keeps 4K Bicubic/RCAS edge sharpening free of sun/lamp haloing
 vec3 hdrComp(vec3 c){c=clamp(c,vec3(0.),vec3(24.));return sqrt(c/(1.+max(c.r,max(c.g,c.b))));}
 vec3 hdrExp(vec3 c){vec3 q=c*c;return q/max(1e-4,1.-max(q.r,max(q.g,q.b)));}
+// 5-tap Catmull-Rom Bicubic Reconstruction (bilinear-trick, same 5 fetches!) + Anti-Ringing HDR RCAS
 vec3 rcasUpscale(sampler2D tex,vec2 uv,vec2 tx,float sharp,out vec3 brightHalo){
- vec3 c0=texture2D(tex,uv).rgb;
- vec3 n0=texture2D(tex,uv+vec2(0.,tx.y)).rgb;
- vec3 s0=texture2D(tex,uv-vec2(0.,tx.y)).rgb;
- vec3 e0=texture2D(tex,uv+vec2(tx.x,0.)).rgb;
- vec3 w0=texture2D(tex,uv-vec2(tx.x,0.)).rgb;
- brightHalo=max(vec3(0.),(max(c0,max(max(n0,s0),max(e0,w0)))-1.12))*.12;
- vec3 c=hdrComp(c0),n=hdrComp(n0),s=hdrComp(s0),e=hdrComp(e0),w=hdrComp(w0);
- vec3 mn=min(c,min(min(n,s),min(e,w))),mx=max(c,max(max(n,s),max(e,w)));
+ vec2 samplePos=uv/tx;
+ vec2 texPos1=floor(samplePos-0.5)+0.5;
+ vec2 f=samplePos-texPos1;
+ vec2 w0=f*(-0.5+f*(1.0-0.5*f));
+ vec2 w1=1.0+f*f*(-2.5+1.5*f);
+ vec2 w2=f*(0.5+f*(2.0-1.5*f));
+ vec2 w3=f*f*(-0.5+0.5*f);
+ vec2 w12=max(w1+w2,vec2(1e-5));
+ vec2 offset12=w2/w12;
+ vec2 bMin=tx*0.5,bMax=1.0-bMin;
+ vec2 texPos0=clamp((texPos1-1.0)*tx,bMin,bMax);
+ vec2 texPos3=clamp((texPos1+2.0)*tx,bMin,bMax);
+ vec2 texPos12=clamp((texPos1+offset12)*tx,bMin,bMax);
+ vec3 c0=texture2D(tex,texPos12).rgb;
+ vec3 n0=texture2D(tex,vec2(texPos12.x,texPos0.y)).rgb;
+ vec3 s0=texture2D(tex,vec2(texPos12.x,texPos3.y)).rgb;
+ vec3 w0t=texture2D(tex,vec2(texPos0.x,texPos12.y)).rgb;
+ vec3 e0=texture2D(tex,vec2(texPos3.x,texPos12.y)).rgb;
+ brightHalo=max(vec3(0.),(max(c0,max(max(n0,s0),max(e0,w0t)))-1.12))*.12;
+ float wc=w12.x*w12.y,wn=w12.x*w0.y,ws=w12.x*w3.y,ww=w0.x*w12.y,we=w3.x*w12.y;
+ vec3 c=hdrComp(c0),n=hdrComp(n0),s=hdrComp(s0),wt=hdrComp(w0t),e=hdrComp(e0);
+ vec3 mn=min(c,min(min(n,s),min(e,wt))),mx=max(c,max(max(n,s),max(e,wt)));
+ vec3 bc=clamp((c*wc+n*wn+s*ws+wt*ww+e*we)/max(wc+wn+ws+ww+we,1e-4),mn,mx);
  float amp=sqrt(clamp(min(mn.g,2.-mx.g)/max(mx.g,1e-4),0.,1.));
- float wgt=amp*(-sharp);
- vec3 res=clamp((c+wgt*(n+s+e+w))/(1.+4.*wgt),mn,mx);
+ float wgt=amp*(-sharp*0.65);
+ vec3 res=clamp((bc+wgt*(n+s+e+wt))/(1.+4.*wgt),mn,mx);
  return hdrExp(res);
+}
+vec3 bicubicLdr(sampler2D tex,vec2 uv,vec2 tx,float sharp){
+ vec2 samplePos=uv/tx;
+ vec2 texPos1=floor(samplePos-0.5)+0.5;
+ vec2 f=samplePos-texPos1;
+ vec2 w0=f*(-0.5+f*(1.0-0.5*f));
+ vec2 w1=1.0+f*f*(-2.5+1.5*f);
+ vec2 w2=f*(0.5+f*(2.0-1.5*f));
+ vec2 w3=f*f*(-0.5+0.5*f);
+ vec2 w12=max(w1+w2,vec2(1e-5));
+ vec2 bMin=tx*0.5,bMax=1.0-bMin;
+ vec2 texPos0=clamp((texPos1-1.0)*tx,bMin,bMax);
+ vec2 texPos3=clamp((texPos1+2.0)*tx,bMin,bMax);
+ vec2 texPos12=clamp((texPos1+w2/w12)*tx,bMin,bMax);
+ vec3 c=texture2D(tex,texPos12).rgb;
+ vec3 n=texture2D(tex,vec2(texPos12.x,texPos0.y)).rgb;
+ vec3 s=texture2D(tex,vec2(texPos12.x,texPos3.y)).rgb;
+ vec3 wt=texture2D(tex,vec2(texPos0.x,texPos12.y)).rgb;
+ vec3 e=texture2D(tex,vec2(texPos3.x,texPos12.y)).rgb;
+ float wc=w12.x*w12.y,wn=w12.x*w0.y,ws=w12.x*w3.y,ww=w0.x*w12.y,we=w3.x*w12.y;
+ vec3 mn=min(c,min(min(n,s),min(e,wt))),mx=max(c,max(max(n,s),max(e,wt)));
+ vec3 bc=clamp((c*wc+n*wn+s*ws+wt*ww+e*we)/max(wc+wn+ws+ww+we,1e-4),mn,mx);
+ float amp=sqrt(clamp(min(mn.g,2.-mx.g)/max(mx.g,1e-4),0.,1.));
+ float wgt=amp*(-sharp*0.55);
+ return clamp((bc+wgt*(n+s+e+wt))/(1.+4.*wgt),mn,mx);
 }
 vec3 gtaGrade(vec3 colour,vec2 vUv,float exposure,float warm,float night,float rush,float time,float grainAmt){
  colour=gtaAcesFilmic(max(colour,vec3(0.)),exposure);
@@ -382,7 +423,7 @@ export function createUpscaler(){
     vec3 halo;
     vec3 colour=rcasUpscale(colorMap,vUv,inTexel,sharp,halo);
     colour+=halo;
-    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.007),1.);
+    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.0045),1.);
    }`
  })
  const quad=new T.Mesh(new T.PlaneGeometry(2,2),pass),flat=new T.OrthographicCamera(-1,1,1,-1,0,1),stage=new T.Scene()
@@ -628,10 +669,12 @@ export function createPost(){
  stage.add(quad);quad.frustumCulled=false
  // Composite lighting at scene resolution. Only the inexpensive final
  // interpolation touches every pixel of the UHD display buffer.
- const graded=new T.WebGLRenderTarget(1,1,{depthBuffer:false})
+ const graded=new T.WebGLRenderTarget(1,1,{minFilter:T.LinearFilter,magFilter:T.LinearFilter,depthBuffer:false})
  const present=new T.ShaderMaterial({
-  uniforms:{source:{value:graded.texture}},vertexShader:VERTEX,
-  fragmentShader:'varying vec2 vUv;uniform sampler2D source;void main(){gl_FragColor=texture2D(source,vUv);}',
+  uniforms:{source:{value:graded.texture},inTexel:{value:new T.Vector2()},sharp:{value:.12}},vertexShader:VERTEX,
+  fragmentShader:`varying vec2 vUv;uniform sampler2D source;uniform vec2 inTexel;uniform float sharp;
+   ${ACES_GLSL}
+   void main(){gl_FragColor=vec4(bicubicLdr(source,vUv,inTexel,sharp),1.);}`,
   depthTest:false,depthWrite:false,toneMapped:false
  })
  const size=new T.Vector2(),before=new T.Vector3(Infinity,0,0),matrix=new T.Matrix4(),sunVec=new T.Vector3(),camFwd=new T.Vector3()
@@ -716,6 +759,8 @@ export function createPost(){
   if(upscale)graded.setSize(rw,rh)
   quad.material=grade;renderer.setRenderTarget(upscale?graded:null);renderer.render(stage,flat)
   if(upscale){
+   present.uniforms.inTexel.value.set(1/rw,1/rh)
+   present.uniforms.sharp.value=sharpness
    quad.material=present;renderer.setRenderTarget(null);renderer.render(stage,flat)
   }
   matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);before.copy(camera.position)

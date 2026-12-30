@@ -1,4 +1,4 @@
-import {T,scene,group,pi,sin,cos,clamp,rand,mat,tex,painted,mesh,box,soft,ball,plane,floor,cyl,ring,rod,sign,batch,shade,lamp,pool} from './engine'
+import {T,scene,renderer,group,pi,sin,cos,clamp,rand,mat,tex,painted,mesh,box,soft,ball,plane,floor,cyl,ring,rod,sign,batch,mergeWorld,shade,lamp,pool} from './engine'
 import * as map from './map'
 import {reflective,puddle,waterAt,createTracks} from './fx'
 import {finish as weather,dresser} from './materials'
@@ -1038,8 +1038,9 @@ export function makeCampus(){
  features()
  planting()
  dress(fixed)
- batch(fixed,112,true)
- for(const o of fixed.children){o.computeBoundingSphere?.()}
+ if(renderer)mergeWorld(fixed,140)
+ else batch(fixed,112,true)
+ for(const o of fixed.children){if(!o.boundingSphere)o.computeBoundingSphere?.()}
  flora.build()
  index()
 }
