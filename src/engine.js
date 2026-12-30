@@ -23,10 +23,13 @@ function createRenderer(){
  ]
  let lastErr=''
  for(const opts of attempts){
-  let canvas=$('view')
+  let canvas=$('view'),ctxErr=''
+  const onErr=e=>{if(e?.statusMessage)ctxErr=e.statusMessage}
+  canvas.addEventListener('webglcontextcreationerror',onErr,{once:true})
   try{
    const context=canvas.getContext('webgl2',opts)
    if(context){
+    canvas.removeEventListener('webglcontextcreationerror',onErr)
     const gl=new T.WebGLRenderer({canvas,context})
     gl.shadowMap.enabled=true
     gl.shadowMap.type=T.PCFShadowMap
@@ -41,17 +44,19 @@ function createRenderer(){
     window.__gpuInfo={name:gpuName,fallback:''}
     return gl
    }
+   if(ctxErr)lastErr=ctxErr
   }catch(error){
-   lastErr=error?.message||String(error)
+   lastErr=error?.message||ctxErr||String(error)
    console.warn('WebGL2 init attempt failed',opts,error)
-   // A failed WebGL initialization can leave this surface bound to GL.
-   const fresh=canvas.cloneNode(false)
-   canvas.replaceWith(fresh)
+  }finally{
+   canvas.removeEventListener('webglcontextcreationerror',onErr)
   }
+  // A failed or null WebGL2 probe can leave the canvas bound; start fresh for the next attempt.
+  const fresh=canvas.cloneNode(false)
+  canvas.replaceWith(fresh)
  }
- gpuFallback=lastErr
-  ?`WebGL2 failed (${lastErr}) — enable Graphics Acceleration in Chrome/Edge settings.`
-  :'WebGL2 unavailable — enable "Use graphics acceleration" in browser settings for sharp 120 FPS.'
+ const detail=lastErr?` (${lastErr.slice(0,90)})`:''
+ gpuFallback=`WebGL2 off in this browser${detail} — enable Graphics Acceleration in browser settings & relaunch (or open Play LPU 3D.cmd).`
  window.__gpuInfo={name:'',fallback:gpuFallback}
  return null
 }

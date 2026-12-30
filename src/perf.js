@@ -40,6 +40,15 @@ export const PRESETS={
  },
 }
 
+export const RESOLUTIONS={
+ '4k':{label:'4K UHD (3840×2160)',short:'4K UHD',maxW:3840,maxH:2160,note:'Crispest output · Bicubic FSR 4K (default)'},
+ '1440p':{label:'2K QHD (2560×1440)',short:'2K QHD',maxW:2560,maxH:1440,note:'Sharp big-screen balance'},
+ '1080p':{label:'Full HD (1920×1080)',short:'1080p',maxW:1920,maxH:1080,note:'Crisp & smooth on most laptops'},
+ '720p':{label:'HD (1280×720)',short:'720p',maxW:1280,maxH:720,note:'Lightest · maximum FPS'},
+ 'auto':{label:'Auto (Native Screen)',short:'Native',maxW:3840,maxH:2160,note:'Matches your monitor resolution'},
+}
+export const RES_ORDER=['4k','1440p','1080p','720p','auto']
+
 export const PRESET_ORDER=['low','perf','balanced','ultra']
 
 function isSoftwareGL(renderer){
@@ -52,10 +61,11 @@ function isSoftwareGL(renderer){
  }catch{return false}
 }
 
-export function createPerfManager(renderer,camera,sun,{initial='balanced',targetFps=120,force4k=false,mirrorOverride=null}={}){
+export function createPerfManager(renderer,camera,sun,{initial='balanced',resolution='4k',targetFps=120,force4k=true,mirrorOverride=null}={}){
  let tier=PRESETS[initial]?initial:'balanced'
  let cfg=PRESETS[tier]
- let vsr4k=!!force4k
+ let resKey=RESOLUTIONS[resolution]?resolution:(force4k?'4k':'auto')
+ let vsr4k=resKey==='4k'
  let liveMirror=mirrorOverride
  let scale=.85
  let outW=1280,outH=720,inW=1280,inH=720
@@ -70,11 +80,12 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
 
  function computeOutput(){
   const vw=Math.max(320,innerWidth),vh=Math.max(180,innerHeight)
-  const want4k=renderer&&!swGL&&vw>750&&vsr4k
-  if(want4k){
-   const k=Math.min(MAX_W/vw,MAX_H/vh)
-   outW=Math.max(vw,Math.round(vw*k))
-   outH=Math.max(vh,Math.round(vh*k))
+  const spec=RESOLUTIONS[resKey]||RESOLUTIONS['4k']
+  const wantScaled=renderer&&!swGL&&vw>750&&resKey!=='auto'
+  if(wantScaled){
+   const k=Math.min(spec.maxW/vw,spec.maxH/vh)
+   outW=Math.max(320,Math.round(vw*k))
+   outH=Math.max(180,Math.round(vh*k))
   }else{
    const dpr=renderer?Math.min(Math.max(devicePixelRatio||1,1),2):1
    const cap=Math.min(dpr,MAX_W/vw,MAX_H/vh)
@@ -87,7 +98,7 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
   if(!renderer){
    minS=.40
    maxS=.60
-  }else if(want4k){
+  }else if(wantScaled&&outW>=2200){
    minS=clamp(Math.sqrt(cfg.minPx/outPx),.28,1.0)
    maxS=clamp(Math.sqrt(cfg.maxPx/outPx),minS,1.0)
   }else{
@@ -153,6 +164,8 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
   get cfg(){return cfg},
   get mirror(){return liveMirror!==null?liveMirror:cfg.mirror},
   get vsr4k(){return vsr4k},
+  get resolution(){return resKey},
+  get resLabel(){return (RESOLUTIONS[resKey]||RESOLUTIONS['4k']).label},
   get scale(){return scale},
   get outW(){return outW},
   get outH(){return outH},
@@ -164,7 +177,8 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
   get fps(){return fps},
   get targetFps(){return effectiveFps},
   setTier(name){return applyPreset(name)},
-  set4k(on){vsr4k=!!on;applyPreset(tier)},
+  setResolution(key){resKey=RESOLUTIONS[key]?key:'4k';vsr4k=resKey==='4k';return applyPreset(tier)},
+  set4k(on){resKey=on?'4k':'auto';vsr4k=!!on;applyPreset(tier)},
   setMirror(v){liveMirror=v},
   onResize(){computeOutput();applyScale(scale)},
   reset(){skip=true;windowTime=windowSum=windowFrames=0;windowMin=1e9;windowMax=0},
@@ -202,8 +216,9 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
    }
   },
   stats(){
-   const is4k=outW>=3200
-   const tag=useDirect()?'Direct':(inW>=outW-4?(is4k?'Native 4K':'Native'):(is4k?'FSR 4K':'FSR'))
+   const is4k=outW>=3200,is2k=!is4k&&outW>=2200
+   const resTag=is4k?' 4K':(is2k?' 2K':'')
+   const tag=useDirect()?'Direct':(inW>=outW-4?('Native'+resTag):('FSR'+resTag))
    return (renderer?'':'Software 3D · ')+Math.round(fps)+' FPS · '+avgMs.toFixed(1)+' ms · '+inW+'×'+inH+' → '+outW+'×'+outH+' ('+tag+')'
   },
  }

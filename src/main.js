@@ -5,7 +5,7 @@ import {surfaceState} from './materials'
 import {createGrass} from './flora'
 import {createPost,createUpscaler,createDust,createTracks,reflect,beamLight,inPuddle} from './fx'
 import {createTraffic} from './traffic'
-import {createPerfManager,PRESETS,PRESET_ORDER} from './perf'
+import {createPerfManager,PRESETS,PRESET_ORDER,RESOLUTIONS,RES_ORDER} from './perf'
 import {tryEnhanceVehicle,tryEnhanceCharacter} from './assets-loader'
 import {createAudioEngine} from './audio'
 import {campus,fixed,places,gates,roads,trees,lampSpots,free,height,makeCampus,walls,polygons,blocked,onRoad,angle,local,origin,mapArt,surfaceAt,flora} from './world'
@@ -16,7 +16,7 @@ const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer
 let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle,splashCd=0,traffic=null
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',sound=true
 const sfx=createAudioEngine()
-let data={xp:0,stamps:[],club:'',best:0,quality:'balanced',vsr4k:true,v4kDefault:0,mirror:null,hero:'ashok',outfit:{}}
+let data={xp:0,stamps:[],club:'',best:0,quality:'balanced',resolution:'4k',vsr4k:true,resDefault:0,mirror:null,hero:'ashok',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
@@ -28,11 +28,12 @@ const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16
 let reflectList=null
 try{
  const saved=JSON.parse(localStorage.getItem('LPU.v1'))
- if(saved){Object.assign(data,saved);if(!saved.v4kDefault){data.vsr4k=true;data.v4kDefault=1}}
+ if(saved){Object.assign(data,saved);if(!saved.resDefault){data.resolution='4k';data.vsr4k=true;data.resDefault=1}}
 }catch{}
 if(!PRESETS[data.quality])data.quality='balanced'
-if(typeof data.vsr4k!=='boolean')data.vsr4k=true
-if(!data.v4kDefault)data.v4kDefault=1
+if(!RESOLUTIONS[data.resolution])data.resolution='4k'
+data.vsr4k=data.resolution==='4k'
+if(!data.resDefault)data.resDefault=1
 if(data.mirror===undefined)data.mirror=null
 if(!leaders[data.hero])data.hero='ashok'
 data.outfit||={}
@@ -127,6 +128,15 @@ function viewpoints(){
  }))
 }
 function endView(){postcard=null;hudState.patch({view:false,toast:null});toastUntil=0}
+function resolutionMenu(){
+ const info=renderer
+  ?'Pick your output resolution. 4K UHD is selected by default and keeps internal 3D rendering balanced for smooth FPS.'
+  :'4K UHD is selected as default. Your browser currently disabled WebGL2 (Software 3D mode) — enable Graphics Acceleration in browser settings & relaunch (or open Play LPU 3D.cmd) for true GPU 4K.'
+ panel('Resolution',info)
+ for(const k of RES_ORDER)opt(RESOLUTIONS[k].label,RESOLUTIONS[k].note,()=>{
+  data.resolution=k;data.vsr4k=k==='4k';perf?.setResolution(k);save();close();toast('Resolution: '+RESOLUTIONS[k].short)
+ },data.resolution===k?'active':'')
+}
 function pause(){
  panel('Campus Life',data.xp+' XP   ·   '+data.stamps.length+' achievements   ·   '+(data.club||'No club yet'))
  opt('Resume','Esc',close)
@@ -135,16 +145,18 @@ function pause(){
  opt('Campus map','M',mapScreen)
  opt('Controls & activities','?',help)
  opt('Campus record','XP',record)
- if(renderer)opt('Graphics & FPS',PRESETS[data.quality].label,()=>{
-  panel('Graphics & FPS','Targets 120 FPS (auto-locks 60 FPS on 60 Hz displays). Native resolution looks sharpest; enable 4K VSR or Live Reflections on RTX-class GPUs.')
+ opt('Resolution',RESOLUTIONS[data.resolution].label,resolutionMenu)
+ opt('Graphics & FPS',PRESETS[data.quality].label,()=>{
+  const desc=renderer
+   ?'Targets 120 FPS (auto-locks 60 FPS on 60 Hz displays). 4K UHD is selected by default via Bicubic FSR 4K.'
+   :'Software 3D active because WebGL2 is turned off in this browser. Turn on Graphics Acceleration in chrome://settings/system & relaunch (or open Play LPU 3D.cmd) for true GPU 4K.'
+  panel('Graphics & FPS',desc)
+  opt('Resolution',RESOLUTIONS[data.resolution].label,resolutionMenu,data.resolution==='4k'?'active':'')
   for(const k of PRESET_ORDER)opt(PRESETS[k].label,PRESETS[k].note,()=>{
    data.quality=k;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
   },data.quality===k?'active':'')
-  opt('4K Output (VSR)',data.vsr4k?'On (3840×2160)':'Off (Native · Fastest)',()=>{
-   data.vsr4k=!data.vsr4k;perf?.set4k(data.vsr4k);save();close();toast('4K VSR: '+(data.vsr4k?'On':'Off'))
-  },data.vsr4k?'active':'')
   const mirNow=perf?perf.mirror:PRESETS[data.quality].mirror
-  opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 120 FPS)',()=>{
+  if(renderer)opt('Live Planar Reflections',mirNow?'On (Higher GPU cost)':'Fast Sky IBL (Best 120 FPS)',()=>{
    data.mirror=!mirNow;perf?.setMirror(data.mirror);save();close();toast('Live reflections: '+(data.mirror?'On':'Fast IBL'))
   },mirNow?'active':'')
  })
@@ -985,7 +997,7 @@ async function boot(){
   $('view').addEventListener('webglcontextlost',()=>fail('Graphics connection lost. Restart in software 3D.'))
   post=createPost();upscale=createUpscaler();grass=createGrass(campus,surfaceAt)
  }
- perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:120,force4k:data.vsr4k,mirrorOverride:data.mirror})
+ perf=createPerfManager(renderer,camera,sun,{initial:data.quality,resolution:data.resolution,targetFps:120,force4k:data.vsr4k,mirrorOverride:data.mirror})
  if(!renderer)hudState.patch({cpuWarning:gpuFallback||'Software 3D active — enable Graphics Acceleration in browser settings for sharp 120 FPS.'})
  addEventListener('resize',perf.onResize)
  addEventListener('visibilitychange',perf.reset)
