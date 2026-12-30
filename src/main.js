@@ -5,6 +5,7 @@ import {createGrass} from './flora'
 import {createPost,createDust,createTracks,reflect,beamLight} from './fx'
 import {createPerfManager,PRESETS,PRESET_ORDER} from './perf'
 import {tryEnhanceVehicle,tryEnhanceCharacter} from './assets-loader'
+import {createAudioEngine} from './audio'
 import {campus,fixed,places,gates,roads,trees,lampSpots,free,height,makeCampus,walls,polygons,blocked,onRoad,angle,local,origin,mapArt,surfaceAt,flora} from './world'
 import {student,leader,leaders,nameTag,vehicle,specs,torqueAt} from './models'
 import * as rooms from './rooms'
@@ -13,14 +14,15 @@ const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
 const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0},held={},rides=[],crowd=[]
 let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true,camYaw=angle,lastSetYaw=angle
-let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',audio,motor,gain,sound=true
+let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',sound=true
+const sfx=createAudioEngine()
 let data={xp:0,stamps:[],club:'',best:0,fx:true,quality:'balanced',hero:'ashok',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
 let post,dust,tracks,grass,partner
 // the other main character walks beside you, following your own footsteps round corners
-const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:0,fov:62,at:0}
+const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:0,fov:62,y:2.4,at:0}
 const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
 const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),bufferSize=new T.Vector2()
 try{Object.assign(data,JSON.parse(localStorage.getItem('LPU.v1')))}catch{}
@@ -33,25 +35,9 @@ const damp=T.MathUtils.damp
 function toast(msg){
  $('toast').textContent=msg;$('toast').hidden=false;toastUntil=performance.now()+3150
 }
-function startAudio(){
- if(audio||!sound||!window.AudioContext)return
- audio=new AudioContext()
- motor=audio.createOscillator();motor.type='triangle';gain=audio.createGain();gain.gain.value=0;motor.connect(gain).connect(audio.destination);motor.start()
-}
-function ping(f=540,len=.15,volume=.042,type='sine'){
- if(!sound||!audio)return
- const a=audio.createOscillator(),b=audio.createGain(),now=audio.currentTime
- a.type=type;a.frequency.value=f;b.gain.setValueAtTime(volume,now);b.gain.exponentialRampToValueAtTime(.0001,now+len)
- a.connect(b).connect(audio.destination);a.start();a.stop(now+len)
-}
-function punchSfx(heavy=false){
- if(!sound||!audio)return
- const now=audio.currentTime
- const a=audio.createOscillator(),g=audio.createGain()
- a.type='triangle';a.frequency.setValueAtTime(heavy?125:175,now);a.frequency.exponentialRampToValueAtTime(38,now+(heavy?.16:.10))
- g.gain.setValueAtTime(heavy?.22:.14,now);g.gain.exponentialRampToValueAtTime(.001,now+(heavy?.17:.11))
- a.connect(g).connect(audio.destination);a.start();a.stop(now+(heavy?.18:.12))
-}
+function startAudio(){if(sound)sfx.unlock()}
+function ping(f=540,len=.15,volume=.042,type='sine'){sfx.ping(f,len,volume,type)}
+function punchSfx(heavy=false){sfx.punch(heavy)}
 // Compact world-space health bar sprite shown only while fighting a student
 function hpSprite(){
  const c=document.createElement('canvas');c.width=128;c.height=18
@@ -331,6 +317,7 @@ function drive(v,summon=false){
  }
  reset();vehicleNow=v;Object.assign(P,{x:v.x,z:v.z,yaw:v.angle,pitch:chasePitch(v)})
  v.phys?.setPose(v.x,v.z,v.angle);camYaw=lastSetYaw=v.angle
+ chase.y=Math.max(.38,(v.name==='Campus Bus'?2.85:v.name==='Ambulance'?1.93:v.name==='SUV'?1.85:v.name==='E-cart'?1.64:1.68)-sin(P.pitch)*(v.name==='Bicycle'?4.25:v.name==='Campus Bus'?12.8:v.name==='Ambulance'?8.4:v.name==='SUV'?7.2:6.3))
  close();toast(v.name+'   ·   Space to brake   ·   Shift to drift   ·   E to exit')
 }
 function vehicles(){
@@ -443,9 +430,9 @@ function action(k){
  if(k==='f'){viewpoints();return}
  if(k==='f2'){showPerf=!showPerf;$('perfHud').hidden=!showPerf;return}
  if(k==='n'&&vehicleNow){P.manual=!P.manual;toast(P.manual?'Manual gearbox (Q down · B up)':'Automatic gearbox');return}
- if(k==='q'&&vehicleNow&&P.manual){if(P.gear>-1){P.gear--;P.shiftT=.14;P.shiftCd=.28;ping(260,.06,.02)}return}
- if((k==='b'||k===']')&&vehicleNow&&P.manual){if(P.gear<vehicleNow.s.gears.length){P.gear++;P.shiftT=.14;P.shiftCd=.28;ping(440,.06,.02)}return}
- if(k==='['&&vehicleNow&&P.manual){if(P.gear>-1){P.gear--;P.shiftT=.14;P.shiftCd=.28;ping(260,.06,.02)}return}
+ if(k==='q'&&vehicleNow&&P.manual){if(P.gear>-1){P.gear--;P.shiftT=.14;P.shiftCd=.28;sfx.shift(vehicleNow.name==='Sports Car',false)}return}
+ if((k==='b'||k===']')&&vehicleNow&&P.manual){if(P.gear<vehicleNow.s.gears.length){P.gear++;P.shiftT=.14;P.shiftCd=.28;sfx.shift(vehicleNow.name==='Sports Car',true)}return}
+ if(k==='['&&vehicleNow&&P.manual){if(P.gear>-1){P.gear--;P.shiftT=.14;P.shiftCd=.28;sfx.shift(vehicleNow.name==='Sports Car',false)}return}
  if(k==='m')mapScreen()
  if(k==='v')vehicles()
  if(k==='help'||k==='?')help()
@@ -503,7 +490,7 @@ document.querySelectorAll('[data-move]').forEach(b=>{
 $('sprint').onclick=()=>{run=!run;toast('Sprint '+(run?'on':'off'))}
 $('radar').onclick=()=>mapScreen()
 $('status').onclick=record;$('pause').onclick=pause
-$('audioToggle').onclick=()=>{sound=!sound;startAudio();$('audioToggle').innerHTML=icon(sound?'sound':'mute');ping()}
+$('audioToggle').onclick=()=>{sound=!sound;sfx.setMuted(!sound);if(sound)startAudio();$('audioToggle').innerHTML=icon(sound?'sound':'mute');ping()}
 $('overlay').onclick=e=>{if(e.target===$('overlay'))close()}
 $('objective').onclick=()=>mapScreen()
 // Each wheel presses a track into soft ground, skids on hard ground and throws dust behind it
@@ -567,8 +554,8 @@ function simulate(dt){
   const targetRpm=P.gear===0?s.idle+(s.redline-s.idle)*activeThrottle:clamp(Math.max(coupledRpm,s.idle),s.idle,s.redline)
   P.rpm=damp(P.rpm,targetRpm,14,dt)
   if(!P.manual&&P.gear>=1&&P.shiftCd<=0){
-   if(P.rpm>=s.upshift&&P.gear<s.gears.length&&activeThrottle>.2){P.gear++;P.shiftT=.12;P.shiftCd=.32}
-   else if(P.rpm<=s.downshift&&P.gear>1){P.gear--;P.shiftT=.08;P.shiftCd=.30}
+   if(P.rpm>=s.upshift&&P.gear<s.gears.length&&activeThrottle>.2){P.gear++;P.shiftT=.12;P.shiftCd=.32;sfx.shift(v.name==='Sports Car',true)}
+   else if(P.rpm<=s.downshift&&P.gear>1){P.gear--;P.shiftT=.08;P.shiftCd=.30;sfx.shift(v.name==='Sports Car',false)}
   }
   const tMult=P.shiftT>0||P.gear===0?0:torqueAt(s,P.rpm)
   const gearBoost=P.gear>0?(1+.28*Math.max(0,(s.gears[P.gear-1]/s.gears[0])-.25)):1
@@ -588,7 +575,7 @@ function simulate(dt){
    if(clear){
     P.x=st.x;P.z=st.z;P.yaw=st.yaw;P.v=st.vFwd;P.lat=st.vLat
    }else{
-    if(Math.abs(st.vFwd)>2)ping(82)
+    if(Math.abs(st.vFwd)>2)sfx.crash(Math.abs(st.vFwd)/25)
     v.phys.stopAt(prevX,prevZ,.22)
     P.x=prevX;P.z=prevZ;P.v=st.vFwd*-.22;P.lat=st.vLat*-.22
    }
@@ -829,20 +816,20 @@ function graphics(){
   (!indoor&&(blocked(X,Z,.16,Y)||height(X,Z)>Y-.14))){travel=d-.19;break}
  }
  chase.gap=travel<chase.gap?travel:damp(chase.gap,travel,3.5,beat);travel=chase.gap
- // Micro speed/slip/redline camera shake (zero post-FX cost!)
+ // Rock-steady gimbal camera (ZERO sinusoidal vertical bobbing or gearshift horizon jolts!)
  const speedNorm=v?clamp(Math.abs(P.v)/Math.max(15,v.s.v),0,1):0
- const microShake=v&&!postcard?(speedNorm*speedNorm*.035+Math.abs(P.slip)*.055):0
- const mx=microShake>0?Math.sin(t*31.7)*microShake:0,my=microShake>0?Math.cos(t*27.3)*microShake:0
- const sx=(shake>0?(Math.random()-.5)*shake:0)+mx,sy=(shake>0?(Math.random()-.5)*shake:0)+my
- camera.position.set(P.x+dx*travel+sx,Math.max(.32,eye-sin(P.pitch)*travel+bounce*.45+sy),P.z+dz*travel)
+ const sx=shake>0?(Math.random()-.5)*shake:0,sy=shake>0?(Math.random()-.5)*shake:0
+ const wantCamY=Math.max(.38,eye-sin(P.pitch)*travel)
+ chase.y=v&&!fp?damp(chase.y,wantCamY,11,beat):wantCamY
+ camera.position.set(P.x+dx*travel+sx,chase.y+sy,P.z+dz*travel)
  player.root.visible&&=travel>2.15
  if(fp&&v){
   camera.position.x-=sin(P.yaw)*(van?2.56:cart?1.49:.49)
   camera.position.z-=cos(P.yaw)*(van?2.56:cart?1.49:.49)
  }
- const targetRoll=v&&!postcard&&!fp?clamp(-P.slip*.048,-.042,.042):0
- smoothRoll=damp(smoothRoll,targetRoll,6,beat)
- camera.rotation.order='YXZ';camera.rotation.set(P.pitch-clamp(P.longG*.012,-.025,.025),view,smoothRoll,'YXZ')
+ const targetRoll=v&&!postcard&&!fp?clamp(-P.slip*.035,-.03,.03):0
+ smoothRoll=damp(smoothRoll,targetRoll,7,beat)
+ camera.rotation.order='YXZ';camera.rotation.set(P.pitch,view,smoothRoll,'YXZ')
  const blend=reveal*reveal*(3-2*reveal)
  if(blend>0){
   camera.position.lerp(new T.Vector3(...views[0].slice(1,4)),blend)
@@ -880,10 +867,13 @@ function graphics(){
  post(scene,camera,{focus,speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,dof:postcard?.36:0})
 }
 function hud(){
- if(audio){
-  gain.gain.value=!screen&&sound&&vehicleNow?(siren?.055:.023):0
-  motor.frequency.value=siren?730+215*sin(t*5):vehicleNow?52+(P.rpm/Math.max(1000,vehicleNow.s.redline))*190:56+Math.abs(P.v)*12
- }
+ if(vehicleNow){
+  const surf=surfaceAt(P.x,P.z)
+  const offroad=surf==='soil'||surf==='dirt'||surf==='grass'
+  const thr=(held.w?1:0)-(held.s?1:0)
+  const braking=held[' ']||(P.gear===-1?thr>.05&&P.v<-.3:thr<-.05&&P.v>.3)
+  sfx.updateVehicle(vehicleNow,{rpm:P.rpm,speed:P.v,throttle:Math.abs(thr),slip:P.slip,braking,offroad,siren,paused:!!screen||!!postcard,time:t})
+ }else sfx.updateVehicle(null,{})
  if(screen||postcard)return
  $('time').textContent=[Math.floor(clock),Math.floor(clock*60)%60].map(n=>('0'+n).slice(-2)).join(':')
  $('xp').textContent=data.xp+' XP'

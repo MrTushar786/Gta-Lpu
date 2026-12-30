@@ -153,11 +153,11 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     chassisBody.velocity.z*=Math.exp(-5.5*dt)
    }
 
-   // Subtle chassis road-surface bump impulse on soil/dirt/grass so springs visibly work
-   if(bump>.25&&spdSq>4&&Math.random()<dt*8){
-    const imp=(Math.random()-.5)*p.mass*bump*.55
-    chassisBody.angularVelocity.x+=imp/p.mass*.35
-    chassisBody.angularVelocity.z+=imp/p.mass*.45
+   // Gentle chassis road-surface bump impulse on soil/dirt (kept subtle so camera stays rock-steady)
+   if(bump>.35&&spdSq>16&&Math.random()<dt*4){
+    const imp=(Math.random()-.5)*p.mass*bump*.18
+    chassisBody.angularVelocity.x+=imp/p.mass*.12
+    chassisBody.angularVelocity.z+=imp/p.mass*.18
    }
 
    // Downforce + aero drag + speed cap
