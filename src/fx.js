@@ -336,35 +336,21 @@ vec3 gtaAcesFilmic(vec3 color,float exposure){
 // Reversible HDR Reinhard curve keeps 4K Bicubic/RCAS edge sharpening free of sun/lamp haloing
 vec3 hdrComp(vec3 c){c=clamp(c,vec3(0.),vec3(24.));return sqrt(c/(1.+max(c.r,max(c.g,c.b))));}
 vec3 hdrExp(vec3 c){vec3 q=c*c;return q/max(1e-4,1.-max(q.r,max(q.g,q.b)));}
-// 5-tap Catmull-Rom Bicubic Reconstruction (bilinear-trick, same 5 fetches!) + Anti-Ringing HDR RCAS
-vec3 rcasUpscale(sampler2D tex,vec2 uv,vec2 tx,float sharp,out vec3 brightHalo){
- vec2 samplePos=uv/tx;
- vec2 texPos1=floor(samplePos-0.5)+0.5;
- vec2 f=samplePos-texPos1;
- vec2 w0=f*(-0.5+f*(1.0-0.5*f));
- vec2 w1=1.0+f*f*(-2.5+1.5*f);
- vec2 w2=f*(0.5+f*(2.0-1.5*f));
- vec2 w3=f*f*(-0.5+0.5*f);
- vec2 w12=max(w1+w2,vec2(1e-5));
- vec2 offset12=w2/w12;
- vec2 bMin=tx*0.5,bMax=1.0-bMin;
- vec2 texPos0=clamp((texPos1-1.0)*tx,bMin,bMax);
- vec2 texPos3=clamp((texPos1+2.0)*tx,bMin,bMax);
- vec2 texPos12=clamp((texPos1+offset12)*tx,bMin,bMax);
- vec3 c0=texture2D(tex,texPos12).rgb;
- vec3 n0=texture2D(tex,vec2(texPos12.x,texPos0.y)).rgb;
- vec3 s0=texture2D(tex,vec2(texPos12.x,texPos3.y)).rgb;
- vec3 w0t=texture2D(tex,vec2(texPos0.x,texPos12.y)).rgb;
- vec3 e0=texture2D(tex,vec2(texPos3.x,texPos12.y)).rgb;
- brightHalo=max(vec3(0.),(max(c0,max(max(n0,s0),max(e0,w0t)))-1.12))*.12;
- float wc=w12.x*w12.y,wn=w12.x*w0.y,ws=w12.x*w3.y,ww=w0.x*w12.y,we=w3.x*w12.y;
- vec3 c=hdrComp(c0),n=hdrComp(n0),s=hdrComp(s0),wt=hdrComp(w0t),e=hdrComp(e0);
- vec3 mn=min(c,min(min(n,s),min(e,wt))),mx=max(c,max(max(n,s),max(e,wt)));
- vec3 bc=clamp((c*wc+n*wn+s*ws+wt*ww+e*we)/max(wc+wn+ws+ww+we,1e-4),mn,mx);
- float amp=sqrt(clamp(min(mn.g,2.-mx.g)/max(mx.g,1e-4),0.,1.));
- float wgt=amp*(-sharp*0.65);
- vec3 res=clamp((bc+wgt*(n+s+e+wt))/(1.+4.*wgt),mn,mx);
- return hdrExp(res);
+// Work at the actual scene pixel grid. Smooth high-contrast stair steps
+// along their tangent while preserving fine, low-contrast material detail.
+vec3 resolveScene(sampler2D tex,vec2 uv,vec2 px,float sharp){
+ vec2 dx=vec2(px.x,0.),dy=vec2(0.,px.y);
+ vec3 c=hdrComp(texture2D(tex,uv).rgb);
+ vec3 n=hdrComp(texture2D(tex,uv-dy).rgb),s=hdrComp(texture2D(tex,uv+dy).rgb);
+ vec3 w=hdrComp(texture2D(tex,uv-dx).rgb),e=hdrComp(texture2D(tex,uv+dx).rgb);
+ vec3 lo=min(c,min(min(n,s),min(w,e))),hi=max(c,max(max(n,s),max(w,e)));
+ vec3 luma=vec3(.2126,.7152,.0722);
+ float contrast=dot(hi-lo,luma);
+ vec3 detail=clamp(c+sharp*(c-.25*(n+s+w+e)),lo,hi);
+ vec2 slope=abs(vec2(dot(e-w,luma),dot(n-s,luma)));
+ float axis=(slope.x+.001)/(slope.x+slope.y+.002);
+ vec3 along=.5*mix(w+e,n+s,axis);
+ return hdrExp(mix(detail,along,.36*smoothstep(.13,.42,contrast)));
 }
 vec3 bicubicLdr(sampler2D tex,vec2 uv,vec2 tx,float sharp){
  vec2 samplePos=uv/tx;
@@ -396,13 +382,13 @@ vec3 gtaGrade(vec3 colour,vec2 vUv,float exposure,float warm,float night,float r
  colour=mix(colour*12.92,1.055*pow(colour,vec3(1./2.4))-.055,step(.0031308,colour));
  float lum=dot(colour,vec3(.2126,.7152,.0722));
  float sat=max(colour.r,max(colour.g,colour.b))-min(colour.r,min(colour.g,colour.b));
- colour=mix(vec3(lum),colour,mix(1.13,1.02,sat));
- colour=mix(colour,smoothstep(0.,1.,colour),0.14);
+ colour=mix(vec3(lum),colour,mix(1.045,.94,sat));
+ colour=mix(colour,smoothstep(0.,1.,colour),0.105);
  float shMask=1.-smoothstep(0.02,0.48,lum),hiMask=smoothstep(0.42,0.98,lum);
- colour+=warm*(vec3(.048,.015,-.038)*hiMask+vec3(-.022,.004,.032)*shMask);
+ colour+=warm*(vec3(.036,.016,-.021)*hiMask+vec3(-.008,.004,.019)*shMask);
  colour+=night*(vec3(-.012,.003,.024)*shMask+vec3(.018,.006,-.008)*hiMask);
  vec2 q=vUv-.5;
- colour*=1.-(.15+rush*.32)*smoothstep(.10,.62,dot(q,q));
+ colour*=1.-(.13+rush*.10)*smoothstep(.10,.62,dot(q,q));
  float grain=(fract(sin(dot(vUv+fract(time*1.37),vec2(12.9898,78.233)))*43758.5453)-.5)*grainAmt;
  return clamp(colour+grain,0.,1.);
 }`
@@ -450,9 +436,9 @@ export function createPost(){
      vec3 d=viewAt(suv)-p;
      float len=length(d);
      float fall=max(0.,1.-len*len/(radius*radius));
-     occ+=max(0.,dot(n,d)/(len+1e-4)-0.16)*fall;
+     occ+=max(0.,dot(n,d)/(len+1e-4)-0.115)*fall;
     }
-    float ao=clamp(1.-occ/8.*2.2,0.28,1.);
+    float ao=clamp(1.-occ/8.*2.7,0.32,1.);
     gl_FragColor=vec4(mix(ao,1.,smoothstep(45.,90.,far)),min(far/100.,1.),0.,1.);
    }`
  })
@@ -541,31 +527,16 @@ export function createPost(){
     float rawD=textureLod(depthMap,vUv,0.).x;
     bool isSky=rawD>=0.99995;
 
-    // Subtle peak-speed corner chromatic dispersion (driving rush only)
-    vec2 q=vUv-.5;
-    float ca=max(0.,rush-.35)*0.0022*dot(q,q)*4.;
-    vec3 colour;
-    if(ca>1e-5){
-     colour.r=texture2D(colorMap,vUv+q*ca).r;
-     colour.g=texture2D(colorMap,vUv).g;
-     colour.b=texture2D(colorMap,vUv-q*ca).b;
-    }else{
-     vec3 haloUnused;
-     colour=rcasUpscale(colorMap,vUv,inTexel,sharp,haloUnused);
-    }
-
-    // Hero-masked 180-degree shutter motion blur
+    vec3 colour=resolveScene(colorMap,vUv,inTexel,sharp);
+    // Short shutter above 72 km/h only. Cap displacement in scene pixels.
     if(blur>0.&&!isSky){
      vec3 here=worldAt(vUv);vec4 was=previous*vec4(here,1.);
-     vec2 move=(vUv-(was.xy/was.w*.5+.5))*blur*still(here);
-     move*=min(1.,.042/(length(move)+1e-5));
-     float count=1.,jitter=fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00583))));
-     for(int i=0;i<6;i++){
-      vec2 at=vUv-move*(float(i)+jitter)/6.;
-      float k=still(worldAt(at));
-      colour+=textureLod(colorMap,at,0.).rgb*k;count+=k;
+     if(was.w>0.){
+      vec2 move=(vUv-(was.xy/was.w*.5+.5))*blur*still(here);
+      move*=min(1.,1.5/max(.001,length(move/inTexel)));
+      vec2 at=clamp(vUv-move,vec2(0.),vec2(1.));
+      colour=mix(colour,textureLod(colorMap,at,0.).rgb,.22*still(worldAt(at)));
      }
-     colour/=count;
     }
 
     // Selective gentle bokeh DoF for postcard views / pause only (0 during active play)
@@ -625,7 +596,7 @@ export function createPost(){
     // Composite HDR optical bloom strictly in scene-linear HDR BEFORE ACES Filmic
     vec3 bloom=texture2D(bloomMap,vUv).rgb;
     colour+=bloom*bloomStrength;
-    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.009),1.);
+    gl_FragColor=vec4(gtaGrade(colour,vUv,exposure,warm,night,rush,time,.003),1.);
    }`
  })
 
@@ -717,9 +688,9 @@ export function createPost(){
   g.texel.value.set(1/shadeTarget.width,1/shadeTarget.height)
   g.inTexel.value.set(1/target.width,1/target.height)
   g.sharp.value=sharpness
-  g.blur.value=steady?rush*clamp(.018/Math.max(.004,time-last),0,2.2):0
+  g.blur.value=steady&&time>last?clamp((speed-20)/24,0,1)*Math.min(.3,.003/(time-last)):0
   g.rush.value=rush;g.warm.value=warm;g.night.value=night;g.time.value=time;g.dof.value=dof
-  g.bloomStrength.value=atmos.inside?0.18:mixVal(0.18,0.34,Math.max(night,warm*0.4))
+  g.bloomStrength.value=atmos.inside?0.18:mixVal(0.105,0.26,Math.max(night,warm*0.4))
   g.exposure.value=smoothExp
   last=time
   if(focus)g.focus.value.copy(focus);else g.focus.value.set(0,-1e4,0,1)

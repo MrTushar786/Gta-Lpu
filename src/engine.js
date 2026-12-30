@@ -326,10 +326,10 @@ export const pool=new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite
 })})
 // Golden hour peaks shortly before sunset and again just after sunrise
 export const golden=time=>clamp(Math.min(time-5.4,19.4-time),0,1)*clamp(1.55-Math.min(Math.abs(time-17.2),Math.abs(time-7.15)*1.3)/1.55,0,1)
-const noonHaze=new T.Color(0xc2d5e8),duskHaze=new T.Color(0xe6a16e),nightHaze=new T.Color(0x0c1526)
-const skyDay=new T.Color(0x9bc4f7),skyGold=new T.Color(0x7ca2ec),skyNight=new T.Color(0x859eca)
+const noonHaze=new T.Color(0xc2d5e8),duskHaze=new T.Color(0xf1c699),nightHaze=new T.Color(0x0c1526)
+const skyDay=new T.Color(0x9bc4f7),skyGold=new T.Color(0x9bb9df),skyNight=new T.Color(0x859eca)
 const earthDay=new T.Color(0x88735b),earthGold=new T.Color(0x785239),earthNight=new T.Color(0x766560)
-const amber=new T.Color(0xffa450),noonSun=new T.Color(0xfff4e0),moonCol=new T.Color(0x8ab0e6)
+const amber=new T.Color(0xffb66d),noonSun=new T.Color(0xfff4e0),moonCol=new T.Color(0x8ab0e6)
 const fwd=new T.Vector3(),snapLight=new T.Matrix4(),snapInv=new T.Matrix4(),tmpP=new T.Vector3(),upVec=new T.Vector3(0,1,0),lastSunPos=new T.Vector3(1e9,0,0),lastSunTarget=new T.Vector3(1e9,0,0)
 export const toSun=new T.Vector3()
 let shadowSpan=48,shadowTick=0
@@ -342,7 +342,7 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  // HDR emissive lamps trigger clean optical bloom after dusk without blowing out daylight
  lamp.color.copy(lampColour).multiplyScalar(1.1+dusk*4.8)
  pool.opacity=inside?0:dusk*(fullFx?.16:.40)
- if(contactMat)contactMat.opacity=fullFx?.34:(shadowOn?.56:.72)
+ if(contactMat)contactMat.opacity=fullFx?.53:(shadowOn?.56:.72)
  // Sun rises in the east, peaks at noon, sets low in the west-south-west
  const noon=Math.max(0,sin(pi*(time-5.8)/13.6))
  const el=day<.35?(16+20*night)*pi/180:(9+60*noon*noon)*pi/180
@@ -358,14 +358,14 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  atmos.fogColor.copy(nightHaze).lerp(noonHaze,day).lerp(duskHaze,gold*.78)
  atmos.sunFog.set(0xf5a65d).lerp(amber,gold*.65)
  atmos.gold=gold;atmos.night=night;atmos.day=day;atmos.inside=!!inside
- atmos.density=inside?.0004:(.0019+gold*.00085+night*.00055)
+ atmos.density=inside?.0004:(.0016+gold*.00115+night*.00055)
  scene.fog.color.copy(atmos.fogColor)
  scene.fog.density=inside?.0003:(fullFx?.0011:.0024)*(1+gold*.35)
  // Open sky fills shade with cool cerulean while low grazing sun stays warm amber-gold
  hemi.color.copy(skyNight).lerp(skyDay,day).lerp(skyGold,gold*.85)
  hemi.groundColor.copy(earthNight).lerp(earthDay,day).lerp(earthGold,gold*.7)
- hemi.intensity=inside?1.2:(.40+day*.56-gold*.08+night*.65)
- sun.intensity=inside?1.35:(.46+day*3.7+gold*.55)
+ hemi.intensity=inside?1.2:(.34+day*.54-gold*.10+night*.65)
+ sun.intensity=inside?1.35:(.46+day*3.9+gold*.76)
  sun.color.copy(moonCol).lerp(noonSun,clamp(day*1.6,0,1)).lerp(amber,gold*.8)
  sun.shadow.normalBias=inside?.015:.024
  if(!shadowOn||shadowSpanLimit<=0)return

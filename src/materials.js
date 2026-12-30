@@ -70,8 +70,8 @@ export const surfaceState={
 // streak: rain marks below ledges; base: splashed dirt near the ground; brick: [width,height,half joint] in metres
 // photo: 1=brick_wall_02, 2=grey_tiles; photoMix: blend weight preserving architectural palette hue
 const kinds={
- plaster:{scale:1,vary:.22,ramp:0xffdfba,mix:.48,bump:.24,rough:.18,streak:.68,base:.82,photo:2,photoMix:.38},
- brick:{scale:1,vary:.18,ramp:0xffcfa6,mix:.38,bump:.48,rough:.20,streak:.62,base:.76,brick:[.25,.078,.006],joint:.14,wet:.08,photo:1,photoMix:.84},
+ plaster:{scale:1,vary:.22,ramp:0xffdfba,mix:.48,bump:.24,rough:.18,streak:.68,base:.82,photo:2,photoMix:.18},
+ brick:{scale:1,vary:.18,ramp:0xffcfa6,mix:.38,bump:.28,rough:.20,streak:.62,base:.76,brick:[.25,.078,.006],joint:.14,wet:.08,photo:1,photoMix:.70},
  panel:{scale:1.2,vary:.17,ramp:0xeee0cc,mix:.36,bump:.24,rough:.22,streak:.82,base:.68,brick:[1.9,.52,.008],joint:.10,wet:.08,photo:2,photoMix:.48},
  tile:{scale:.7,vary:.12,ramp:0xf4e8d8,mix:.28,bump:.22,rough:.22,brick:[.65,.65,.005],joint:.07,wet:.16,photo:2,photoMix:.56},
  solar:{scale:1,vary:.08,ramp:0x2b4b8a,mix:.25,bump:.08,rough:.08,wet:.12,solar:1},
@@ -84,7 +84,7 @@ const kinds={
  leafy:{scale:.25,vary:.68,ramp:0xd8ff9a,mix:.62,bump:.32,rough:.12,sheen:.34,glow:0xb6ff66},
  soil:{scale:1.25,vary:.44,ramp:0xffcf9d,mix:.75,bump:.58,rough:.12,cracks:.52},
  grass:{scale:.8,vary:.56,ramp:0xffe486,mix:.72,bump:.42,rough:.1},
- road:{scale:.82,vary:.24,ramp:0xdcd4c6,mix:.56,bump:.38,rough:.24,tar:1,cracks:.9,wet:.95},
+ road:{scale:.82,vary:.24,ramp:0xdcd4c6,mix:.56,bump:.21,rough:.18,tar:.72,cracks:.66,wet:.52},
  hard:{scale:1,vary:.26,ramp:0xe8d9c7,mix:.56,bump:.24,rough:.2,tar:.3,cracks:.58,wet:.48},
 }
 
@@ -149,7 +149,7 @@ export function finish(material,kind,{local=false}={}){
       // Single-fetch photographic bump using GPU quad derivatives (3x fewer 1024x1024 fetches!)
       if(vDistSq<2704.){
        float pFade=1.-smoothstep(24.,52.,sqrt(vDistSq));
-       sSlope+=clamp(vec2(-dFdx(pNorm),-dFdy(pNorm))*14.,-1.2,1.2)*pFade;
+       sSlope+=clamp(vec2(-dFdx(pNorm),-dFdy(pNorm))*5.,-1.2,1.2)*pFade;
       }
      }
      if(sPhoto.z>.5){
@@ -179,12 +179,19 @@ export function finish(material,kind,{local=false}={}){
      if(level<.5){
       if(sB.y>0.){
        streak=smoothstep(.52,.76,texture2D(surfNoise,vec2(uvS.x/2.2,uvS.y/30.)).r);
-       diffuseColor.rgb*=1.-streak*sB.y*.38*(.35+mid.g);
+       diffuseColor.rgb*=1.-streak*sB.y*.47*(.35+mid.g);
       }
       if(sB.z>0.){
        float maxH=${local?'.52':'1.25'};
        float low=(1.-smoothstep(.02,maxH,vSurfH+(mid.r-.5)*${local?'.35':'1.6'}))*sB.z;
        diffuseColor.rgb=mix(diffuseColor.rgb,sDust,low*${local?'.48':'.58'});
+       // Contact shade at the foot of masonry, with a broken rain line.
+       if(sPhoto.x>.5){
+        float rise=max(0.,vSurfH);
+        float damp=1.-smoothstep(.05,.34+.48*mid.b+.15*grit.r,rise);
+        diffuseColor.rgb*=1.-.25*damp-.24*exp(-rise*6.);
+        sRough+=.11*damp;
+       }
        sRough+=low*${local?'.38':'.16'};
       }
      }else{
@@ -198,7 +205,7 @@ export function finish(material,kind,{local=false}={}){
       }
       if(sB.w>0.){
        // Expressive post-rain damp & wet streaks reusing broad+mid octaves (zero extra texture fetch)
-       sWet=smoothstep(.54,.64,broad.r*.58+mid.b*.42+(grit.b-.5)*.08)*sB.w;
+       sWet=smoothstep(.56,.70,broad.r*.58+mid.b*.42+(grit.b-.5)*.08)*sB.w;
        diffuseColor.rgb*=1.-sWet*.46;
       }
      }
@@ -277,12 +284,18 @@ export function windows(material){
     vec2 rayLocal=vec2(dot(rayW.xz,side),rayW.y)/(abs(dot(rayW,gn))+.25);
     vec2 roomHit=cellUv+rayLocal*.22;
     float backWall=smoothstep(.1,.85,1.-max(abs(roomHit.x-.5)*1.4,abs(roomHit.y-.5)*1.35));
-    float blinds=step(h4,.34)*smoothstep(.35,.72,cellUv.y)*(.55+.45*sin(cellUv.y*58.));
+    float blinds=step(h4,.34)*smoothstep(.35,.72,cellUv.y)*(.55+.45*sin(cellUv.y*58.)*(1.-smoothstep(.04,.19,px.y)));
     float curtain=step(h2,.28)*smoothstep(.28,.5,abs(cellUv.x-.5))*surfOn;
     vec3 interior=mix(vec3(.025,.038,.05),vec3(.07,.065,.06),backWall*.7);
     interior=mix(interior,vec3(.24,.20,.16)*(.5+h),max(curtain*.85,blinds*.55));
     // Sill dust & subtle streak near bottom of pane
-    float sillDirt=smoothstep(.18,0.,cellUv.y)*.38;
+    float sillDirt=(1.-smoothstep(0.,.18,cellUv.y))*.28;
+    // Recessed reveals, a dark lintel and sunlit blinds inside existing bays.
+    float reveal=min(min(roomHit.x,1.-roomHit.x),min(roomHit.y,1.-roomHit.y));
+    float lit=smoothstep(.0,.15,reveal)*(1.-smoothstep(.73,1.,cellUv.y));
+    interior*=.56+lit*.61;
+    interior+=vec3(.14,.086,.046)*blinds*lit*(1.-sNight);
+    interior=mix(interior,vec3(.021,.034,.045),.45*smoothstep(.6,1.,cellUv.y));
     diffuseColor.rgb=mix(interior*(.72+.6*h),vec3(.035,.04,.045),frame*surfOn);
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.12,.10,.08),sillDirt*(1.-frame));`)
    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>

@@ -62,9 +62,10 @@ function triangle(i,j,k){
  const u=p[k]-p[i],v=p[k+1]-p[i+1],w=p[i+2]-p[k+2]
  const nx=y*w-z*v,ny=z*u-x*w,nz=x*v-y*u
  const diffuse=Math.max(0,(nx*light.x+ny*light.y+nz*light.z)*(area<0?1:-1)/Math.sqrt(nx*nx+ny*ny+nz*nz+1e-15))
- const shade=unlit?1.12:(.76+.42*diffuse)*(1-atmos.night*.56)
+ const shade=unlit?1.12:(.70+.51*diffuse)*(1-atmos.night*.56)
  const fog=Math.min(.76,(p[i+2]+p[j+2]+p[k+2])*.0012)*(1-atmos.night*.8)
- const r=red*shade*(1-fog)+fog*214,g=green*shade*(1-fog)+fog*195,b=blue*shade*(1-fog)+fog*174
+ const gold=unlit?0:atmos.gold*diffuse
+ const r=red*shade*(1-fog)*(1+.07*gold)+fog*222,g=green*shade*(1-fog)+fog*200,b=blue*shade*(1-fog)*(1-.13*gold)+fog*181
  const solid=rgb(r,g,b),tex=texture
  const db=ey/area,dc=-dy/area,dz=(bz-az)*db+(cz-az)*dc
  const au=p[i+3]*az,av=p[i+4]*az,bu=p[j+3]*bz-au,bv=p[j+4]*bz-av,cu=p[k+3]*cz-au,cv=p[k+4]*cz-av
