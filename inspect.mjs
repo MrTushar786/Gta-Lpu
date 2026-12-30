@@ -1,9 +1,9 @@
-﻿import {chromium} from 'playwright-core'
+import {chromium} from 'playwright-core'
 import {build} from 'esbuild'
 import fs from 'node:fs'
 import sharp from 'sharp'
 const images={}
-for(let f of fs.readdirSync('assets'))images[f.split('.')[0]]=f.endsWith('.hdr')?'data:application/octet-stream;base64,'+fs.readFileSync('assets/'+f).toString('base64'):'data:image/jpeg;base64,'+(await sharp('assets/'+f).resize(f==='sky.jpg'?2048:1024).jpeg().toBuffer()).toString('base64')
+for(let f of fs.readdirSync('assets').filter(f=>fs.statSync('assets/'+f).isFile()))images[f.split('.')[0]]=f.endsWith('.hdr')?'data:application/octet-stream;base64,'+fs.readFileSync('assets/'+f).toString('base64'):'data:image/jpeg;base64,'+(await sharp('assets/'+f).resize(f==='sky.jpg'?2048:1024).jpeg().toBuffer()).toString('base64')
 const src=`
 import {T,scene,camera,renderer,loadTextures,light} from './engine'
 import {makeCampus,local,angle,places,campus} from './world'

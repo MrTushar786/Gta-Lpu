@@ -54,6 +54,8 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
   indexUpAxis:1,
   indexForwardAxis:2,
  })
+ const prevComp=[eqSuspLen,eqSuspLen,eqSuspLen,eqSuspLen]
+ let lastImpact=0,prevVy=0
 
  const wheelBaseOpts={
   radius:spec.r,
@@ -120,12 +122,14 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     x:chassisBody.position.x,
     y:chassisBody.position.y,
     z:chassisBody.position.z,
+    vy:chassisBody.velocity.y,
     yaw:tmpEuler.y,
     pitch:tmpEuler.x,
     roll:tmpEuler.z,
     quat:tmpQuat,
     vFwd:chassisBody.velocity.dot(tmpFwd),
     vLat:chassisBody.velocity.dot(tmpRight),
+    impact:lastImpact,
     wheels:vehicle.wheelInfos,
    }
   },
@@ -195,6 +199,16 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
 
    // Fixed 120 Hz physics substepping (consistent across 30 / 60 / 120 / 144 FPS!)
    world.step(1/120,dt,4)
+
+   // Measure real suspension impulse & chassis vertical snap for tactile road rumble / bump feedback
+   let maxSuspDelta=Math.abs(chassisBody.velocity.y-prevVy)*.35
+   prevVy=chassisBody.velocity.y
+   for(let i=0;i<4;i++){
+    const l=vehicle.wheelInfos[i].suspensionLength
+    maxSuspDelta=Math.max(maxSuspDelta,Math.abs(l-prevComp[i])*12)
+    prevComp[i]=l
+   }
+   lastImpact=Math.max(lastImpact*Math.exp(-10*dt),clamp(maxSuspDelta,0,1))
 
    // Enforce realistic top speed smoothly
    tmpFwd.set(0,0,-1);chassisBody.quaternion.vmult(tmpFwd,tmpFwd)

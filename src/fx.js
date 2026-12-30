@@ -82,14 +82,22 @@ export function weather(material,kind){
 // Planar reflection target shared by the canal, every puddle, and wet asphalt patches in materials.js
 const mirrorTarget=new T.WebGLRenderTarget(384,216,{type:T.HalfFloatType,minFilter:T.LinearFilter,magFilter:T.LinearFilter})
 const mirrorCamera=new T.PerspectiveCamera(),mirrorMatrix=new T.Matrix4(),waterTime={value:0},mirrorOn={value:0}
-const WATER_Y=.068,spots=[],drawSize=new T.Vector2(),mFwd=new T.Vector3(),mUp=new T.Vector3(),mLastPos=new T.Vector3(1e9,0,0),mLastDir=new T.Vector3()
-let waterMeshes,mFrame=0,mirrorSkipCache=null
+const WATER_Y=.068,spots=[],puddleSpots=[],drawSize=new T.Vector2(),mFwd=new T.Vector3(),mUp=new T.Vector3(),mLastPos=new T.Vector3(1e9,0,0),mLastDir=new T.Vector3()
+let waterMeshes,mFrame=0,mirrorSkipCache=null,lastReflection=-Infinity
+const clipPlane=new T.Plane(),clip=new T.Vector4(),corner=new T.Vector4()
 const emptyReflect=data(1,()=>[0,0,0,255])
 surfaceState.reflectMap.value=mirrorTarget.texture
 surfaceState.reflectMatrix.value=mirrorMatrix
 surfaceState.mirrorOn=mirrorOn
 
 export const waterAt=(x,z,r)=>spots.push({x,z,r})
+export function inPuddle(x,z){
+ for(let i=0;i<puddleSpots.length;i++){
+  const p=puddleSpots[i],dx=x-p.x,dz=z-p.z
+  if(dx*dx+dz*dz<p.r*p.r)return true
+ }
+ return false
+}
 export function reflective(material,ripple=1){
  material.userData.water=true
  material.onBeforeCompile=shader=>{
@@ -134,16 +142,18 @@ export function puddle(parent,x,z,rx,rz,turn=0){
   const o=new T.Mesh(geo,material);o.position.set(x,y,z);o.scale.set(scale,1,scale);o.rotation.y=turn;o.receiveShadow=true;o.renderOrder=scale>1?1:2;parent.add(o)
  }
  waterAt(x,z,Math.max(rx,rz))
+ puddleSpots.push({x,z,r:Math.max(rx,rz)})
 }
 export function reflect(scene,camera,sectors,time,enabled,skip=[]){
  waterTime.value=time
  const active=enabled&&camera.position.y>.22
  mirrorOn.value=active?1:0
- if(!active)return
+ if(!active){lastReflection=-Infinity;return}
  // Refresh every 2nd moving frame or when camera turns/moves past threshold (cuts CPU/GPU mirror cost by 65%)
  camera.getWorldDirection(mFwd)
  const moved=camera.position.distanceToSquared(mLastPos)>.06||mFwd.distanceToSquared(mLastDir)>.0012
- if((!moved||mFrame++%2!==0)&&mFrame>2)return
+ if(time-lastReflection<.16&&(!moved||mFrame++%2!==0))return
+ lastReflection=time
  mLastPos.copy(camera.position);mLastDir.copy(mFwd)
  renderer.getDrawingBufferSize(drawSize)
  const rw=clamp(Math.round(drawSize.x*.22),288,448),rh=clamp(Math.round(drawSize.y*.22),162,252)
@@ -166,6 +176,15 @@ export function reflect(scene,camera,sectors,time,enabled,skip=[]){
  mirrorCamera.lookAt(mFwd.x+mirrorCamera.position.x,mirrorCamera.position.y-mFwd.y,mFwd.z+mirrorCamera.position.z)
  mirrorCamera.updateMatrixWorld();mirrorCamera.projectionMatrix.copy(camera.projectionMatrix)
  mirrorMatrix.set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1).multiply(mirrorCamera.projectionMatrix).multiply(mirrorCamera.matrixWorldInverse)
+ // Oblique near plane prevents the ground and submerged geometry hiding the reflection.
+ clipPlane.normal.set(0,1,0);clipPlane.constant=-WATER_Y
+ clipPlane.applyMatrix4(mirrorCamera.matrixWorldInverse)
+ clip.set(...clipPlane.normal.toArray(),clipPlane.constant)
+ const proj=mirrorCamera.projectionMatrix.elements
+ corner.set(Math.sign(clip.x)/proj[0],Math.sign(clip.y)/proj[5],-1,(1+proj[10])/proj[14])
+ clip.multiplyScalar(2/clip.dot(corner))
+ proj[2]=clip.x;proj[6]=clip.y;proj[10]=clip.z+1;proj[14]=clip.w
+ mirrorCamera.projectionMatrixInverse.copy(mirrorCamera.projectionMatrix).invert()
  const prevReflect=surfaceState.reflectMap.value
  surfaceState.reflectMap.value=emptyReflect
  mirrorOn.value=0
@@ -572,9 +591,14 @@ export function createPost(){
     if(!isSky&&uFogParams.w>.5){
      vec3 wPos=worldAt(vUv);
      float dist=length(wPos-camPos);
-     float hFall=exp(-max(wPos.y-0.4,0.)*0.044);
-     float dens=uFogParams.z;
-     float haze=(1.-exp(-dist*dens*(0.38+1.15*hFall)))*smoothstep(18.,56.,dist);
+     // Integrate low drifting haze along the ray up to the opaque surface.
+     float column=0.;
+     for(int i=0;i<6;i++){
+      vec3 p=mix(camPos,wPos,(float(i)+.5)/6.);
+      float banks=sin(p.x*.063+time*.06)*cos(p.z*.079+p.y*.15);
+      column+=.28+(1.1+.34*banks)*exp(-max(p.y-.4,0.)*.063);
+     }
+     float haze=(1.-exp(-dist*uFogParams.z*column/6.))*smoothstep(6.,42.,dist);
      float viewSun=pow(max(dot(normalize(wPos-camPos),normalize(uSunDir)),0.),4.5);
      vec3 fCol=mix(uFogCol,uSunFog,clamp(viewSun*(0.32+0.68*uFogParams.x)*(1.-uFogParams.y*0.92),0.,0.76));
      colour=mix(colour,fCol,clamp(haze*(0.68+0.26*uFogParams.x),0.,0.86));

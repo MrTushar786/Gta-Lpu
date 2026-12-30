@@ -25,7 +25,7 @@ assert(data.stamps.includes('Swim 25 m'),'swim')
 travel(get('hoops'));action('e');action('e');go(.95);shoot();go(2.25)
 assert(data.stamps.includes('Score a basket'),'basketball')
 console.log('Swimming and basketball passed')
-travel(get('hospital'));action('e');action('e');document.querySelector('#panel .option').click()
+travel(get('hospital'));action('e');action('e');await new Promise(resolve=>setTimeout(resolve,0));document.querySelector('#panel .option').click()
 assert(vehicleNow===rides[2]&&trip.type==='mall','dispatch')
 const way=[[960,700],[958,757],[948,793],[935,825],[922,853],[913,866],[907,873],[901,878],[890,881],[870,884],[839,889]]
 for(let i=0;i<2;i++){
@@ -66,13 +66,16 @@ travel(places[0]);[P.x,P.z]=local(9.12,-14.02);P.yaw=angle-.425;go(3.35,'w');P.y
 window.result='pass'
 `
 const src=fs.readFileSync('src/main.js','utf8').replace('tick(last);hud();',checks+';hud();').replace('console.error(e)','window.result=String(e);console.error(e)')
-const js=await build({stdin:{contents:src,resolveDir:process.cwd()+'/src'},bundle:true,write:false,define:{ASSETS:JSON.stringify(assets)}})
+const js=await build({entryPoints:['src/App.jsx'],bundle:true,write:false,define:{ASSETS:JSON.stringify(assets)},
+ plugins:[{name:'gameplay-checks',setup(builder){
+  builder.onLoad({filter:/[\\/]src[\\/]main\.js$/},()=>({contents:src,resolveDir:process.cwd()+'/src'}))
+ }}]})
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader']})
 try{
  const page=await browser.newPage()
  page.on('console',m=>console.log(m.text().slice(0,250)))
  page.on('pageerror',e=>console.error(e))
- await page.setContent(fs.readFileSync('src/index.html','utf8').replace(/@font-face[^}]*}/g,'').replace('/*game*/',()=>js.outputFiles[0].text.replaceAll('</script','<\\/script')))
+ await page.setContent(fs.readFileSync('src/index.html','utf8').replace(/<link [^>]*>/,'').replace('<script defer src="./app.js"></script>',()=>'<script>'+js.outputFiles[0].text.replaceAll('</script','<\\/script')+'</script>'))
  await page.waitForFunction(()=>window.result,null,{timeout:40000})
  const result=await page.evaluate(()=>window.result)
  if(result!=='pass')throw Error(result)

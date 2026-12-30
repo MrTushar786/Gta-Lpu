@@ -1,6 +1,8 @@
 ﻿# LPU Campus Life
 
-**खेलने के लिए `Play LPU.html` को Chrome या Edge में खोलें।** फ़ाइल में गेम, फ़ॉन्ट और टेक्सचर साथ हैं। इसे ऑफ़लाइन खेल सकते हैं। WebGL 2 और हार्डवेयर एक्सेलरेशन वाले डेस्कटॉप पर चलाएँ।
+**खेलने के लिए `Play LPU.html` को Chrome या Edge में खोलें।** यह React ऐप का ऑफ़लाइन बिल्ड है। Windows पर `Play LPU 3D.cmd` से इसे Edge में भी खोल सकते हैं। अलग ब्राउज़र या प्रोफ़ाइल में आपकी सेव की हुई प्रगति अलग हो सकती है।
+
+WebGL 2 उपलब्ध होने पर गेम GPU से चलता है। इसके बिना Software 3D उसी सीन, मॉडल और कैमरे को CPU पर रेंडर करता है। इस मोड में रिज़ॉल्यूशन, दूर तक दिखने वाली चीज़ें और लाइटिंग सीमित हैं। भारी सीन में फ़्रेम रेट कम हो सकता है।
 
 ## फ़ोटो मिलान
 
@@ -20,7 +22,7 @@
 - **पानी:** नहर और बारिश के गड्ढों में परछाईं दिखती है। गड्ढे सजावट के लिए हैं, असली नक्शे का हिस्सा नहीं। उन्हें हटाने के लिए `src/map.js` की `puddles` सूची खाली करें।
 - **रफ़्तार:** motion blur, चौड़ा होता कैमरा और colour grade।
 
-गेम अटके तो **Esc → Effects** से Light चुनें। इससे परछाईं वाला पानी, ambient occlusion, motion blur और colour grade बंद हो जाते हैं।
+GPU पर गेम धीमा चले तो **Esc → Graphics & FPS → Performance** चुनें। लाइव रिफ्लेक्शन और धुंध के लिए **High Quality** चुनें।
 
 ## पहली बार खेलें
 
@@ -70,6 +72,10 @@
 
 ## Development
 
-Run `npm ci` then `npm run build`. The output is the single offline HTML file. Source under `src` is split into rendering, effects (`fx.js`), campus, interiors, character and vehicle models, and gameplay. `assets/evening.hdr` is the Kloppenheim 06 sky downsampled to 512×256 for lighting. Run `npx playwright-core install chromium` if the matching Chromium is missing. Use `node check.mjs` for simulation checks or `node test.mjs views more` for the browser walkthrough. The camera settings in `views.json` are shared with the game. Run `node inspect.mjs` to regenerate the comparison renders in `review`.
+Run `npm ci` and `npm run dev` for the React app at http://127.0.0.1:5173. Run `npm run build` to generate the site in `public/` and the standalone `Play LPU.html`. Edit the source files under `src/`. The generated HTML is overwritten on every build.
+
+React owns the HUD, menus, map interaction and loading screen in `App.jsx` and `Hud.jsx`. The simulation publishes snapshots through `interface.js`. Three.js scene objects and physics stay outside the React render cycle. Add `?safe=1` to start at low quality or `?cpu=1` to test the software rasterizer.
+
+Run `npx playwright-core install chromium` if the matching Chromium is missing. Use `npm test` for simulation checks, `npm run test:ui` for the React walkthrough without WebGL and `node smoke.mjs --gpu` for a WebGL browser. Set `GAME_BROWSER=chrome` to use installed Chrome. The camera settings in `views.json` are shared with the game. Run `node inspect.mjs` to regenerate comparison renders in `review`.
 
 Poly Haven CC0 assets include [Brick Wall 02](https://polyhaven.com/a/brick_wall_02), [Grey Tiles](https://polyhaven.com/a/grey_tiles), [Asphalt 02](https://polyhaven.com/a/asphalt_02), [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) and [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky). The HTML includes notices for Three.js, Inter and Barlow Condensed.

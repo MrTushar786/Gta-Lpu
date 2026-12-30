@@ -7,7 +7,7 @@ const MAX_W=3840,MAX_H=2160
 
 export const PRESETS={
  low:{
-  label:'Low-End (60 FPS)',
+  label:'Low',
   note:'Zero shadow map · baked sky IBL · FSR/RCAS · iGPU 60 FPS',
   startPx:1280*720,minScale:.42,maxScale:.90,
   shadows:false,shadowSoft:false,shadowSize:512,shadowSpan:0,
@@ -15,7 +15,7 @@ export const PRESETS={
   cullDist:185,floraDist:155,crowdDist:42,sharp:.16,contactOpacity:.70,poolOpacity:.42,
  },
  perf:{
-  label:'4K Performance (60 FPS)',
+  label:'Performance',
   note:'1080p→4K FSR/RCAS · PCF shadows · Sky IBL wet sheen',
   startPx:1600*900,minScale:.40,maxScale:1.0,
   shadows:true,shadowSoft:false,shadowSize:1024,shadowSpan:34,
@@ -23,11 +23,11 @@ export const PRESETS={
   cullDist:225,floraDist:195,crowdDist:54,sharp:.15,contactOpacity:.56,poolOpacity:.36,
  },
  balanced:{
-  label:'4K High Quality (60 FPS)',
+  label:'High Quality',
   note:'1080p/1440p→4K FSR/RCAS · Soft shadows · Glossy asphalt',
   startPx:1920*1080,minScale:.45,maxScale:1.0,
   shadows:true,shadowSoft:true,shadowSize:1536,shadowSpan:42,
-  mirror:false,post:false,grass:true,detail:true,vsr4k:true,
+  mirror:true,post:true,grass:true,detail:true,vsr4k:true,
   cullDist:255,floraDist:230,crowdDist:64,sharp:.13,contactOpacity:.44,poolOpacity:.24,
  },
  ultra:{
@@ -42,13 +42,15 @@ export const PRESETS={
 
 export const PRESET_ORDER=['low','perf','balanced','ultra']
 
-function isSoftwareGL(renderer){
+export function graphicsClass(renderer){
  try{
   const gl=renderer.getContext()
   const dbg=gl.getExtension('WEBGL_debug_renderer_info')
   const name=(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER))||''
-  return /swiftshader|llvmpipe|software|mesa offscreen/i.test(name)
- }catch{return false}
+  if(/swiftshader|llvmpipe|software|mesa offscreen/i.test(name))return 'software'
+  if(/Intel.*(UHD|HD Graphics|Iris)/i.test(name))return 'integrated'
+ }catch{}
+ return 'standard'
 }
 
 export function createPerfManager(renderer,camera,sun,{initial='balanced',targetFps=60,force4k=true,mirrorOverride=null}={}){
@@ -61,7 +63,7 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
  let windowTime=0,windowSum=0,windowFrames=0,cooldown=0,lowHeadroomHits=0
  let avgMs=1000/targetFps,fps=targetFps
  const targetMs=1000/targetFps
- const swGL=isSoftwareGL(renderer)
+ const swGL=graphicsClass(renderer)==='software'
 
  function computeOutput(){
   const vw=Math.max(320,innerWidth),vh=Math.max(180,innerHeight)
@@ -71,7 +73,8 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
    outW=Math.max(vw,Math.round(vw*k))
    outH=Math.max(vh,Math.round(vh*k))
   }else{
-   const cap=Math.min(Math.max(devicePixelRatio||1,1),MAX_W/vw,MAX_H/vh)
+   const limit=swGL?960: tier==='low'?1280:tier==='perf'?1600:MAX_W
+   const cap=Math.min(Math.max(devicePixelRatio||1,1),limit/vw,(limit*9/16)/vh)
    outW=Math.max(320,Math.round(vw*cap))
    outH=Math.max(180,Math.round(vh*cap))
   }
@@ -134,7 +137,8 @@ export function createPerfManager(renderer,camera,sun,{initial='balanced',target
   onResize(){computeOutput();applyScale(scale)},
   // Call once per rendered frame with real wall-clock dt (seconds)
   tick(dt){
-   if(dt<=0||dt>.25)return
+   if(dt<=0||document.hidden)return
+   dt=Math.min(dt,.25)
    if(cooldown>0)cooldown-=dt
    const ms=dt*1000
    windowTime+=dt;windowSum+=ms;windowFrames++

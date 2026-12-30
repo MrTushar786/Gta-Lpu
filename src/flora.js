@@ -243,10 +243,10 @@ export function createFlora(parent){
     }
    }
   },
-  update(position,range,time){
+  update(position,range,time,nearRange=54){
    wind.value=time
    for(const s of sectors){
-    const d=Math.hypot(s.x-position.x,s.z-position.z)-SECTOR*.72,close=d<54,shown=d<range
+    const d=Math.hypot(s.x-position.x,s.z-position.z)-SECTOR*.72,close=d<nearRange,shown=d<range
     for(const m of s.near)m.visible=close&&shown
     for(const m of s.far)m.visible=!close&&shown
    }

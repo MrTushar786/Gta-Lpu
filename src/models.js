@@ -408,6 +408,8 @@ export function vehicle(parent,name,x,z,angle){
  const {r,base,track}=s
  const lens=new T.MeshStandardMaterial({color:0xf4f1e4,emissive:0xfff0cc,emissiveIntensity:0,roughness:.08,metalness:.4})
  const tail=new T.MeshStandardMaterial({color:0x8e1410,emissive:0xff1c0c,emissiveIntensity:0,roughness:.12,metalness:.35})
+ const rotorMat=new T.MeshStandardMaterial({color:0x52565c,metalness:.88,roughness:.28,emissive:0xff3c06,emissiveIntensity:0})
+ const caliperMat=new T.MeshStandardMaterial({color:name==='Sports Car'?0xd9251e:0x2e343c,roughness:.45,metalness:.35})
  const win=new T.MeshPhysicalMaterial({color:0x122633,roughness:.03,metalness:.08,clearcoat:1,clearcoatRoughness:.02,envMapIntensity:1.9})
  shade(root,0,.024,0,bike?1.32:track*2,base*2.12)
  if(!bike)shade(root,0,.025,0,track*1.5,base*1.55)
@@ -421,7 +423,9 @@ export function vehicle(parent,name,x,z,angle){
   const spokes=bike?12:name==='Sports Car'?5:4
   for(let k=0;k<spokes;k++)box(wheel,metal,0,0,0,bike?.008:.038,1.76*(r-t),bike?.008:t*1.6).rotation.z=k*pi/spokes
   if(!bike){
-   cyl(wheel,black,0,0,0,r*.49,t*1.43).rotation.x=pi/2
+   // Drilled steel brake rotor (glows cherry-red under heavy braking) + fixed brake caliper on pivot
+   cyl(wheel,rotorMat,0,0,0,r*.51,t*1.38).rotation.x=pi/2
+   box(pivot,caliperMat,j*-.02,r*.08,i*-.24*r,t*.65,r*.26,r*.24).castShadow=false
    for(let k=0;k<22;k++){
     let a=k*pi/11
     box(wheel,rubber,r*.969*sin(a),r*.969*cos(a),0,t*.48,t*.24,t*1.53).rotation.z=-a
@@ -581,6 +585,15 @@ export function vehicle(parent,name,x,z,angle){
   beamSpecs=[[-.88,.94,-4.8],[.88,.94,-4.8]]
  }
  batch(body)
+ // Exhaust afterburn flame cones on performance/street cars (zero cost except during brief shift pop!)
+ const flames=[],flameMat=new T.MeshBasicMaterial({color:0xff7b22,transparent:true,opacity:.92,blending:T.AdditiveBlending,depthWrite:false})
+ if(name==='Sports Car'||name==='Sedan'||name==='SUV'){
+  const cone=new T.ConeGeometry(.075,.48,8);cone.rotateX(pi/2)
+  const tips=name==='Sports Car'?[[-.52,.32,2.56],[.52,.32,2.56]]:[[.52,.30,2.42]]
+  for(const [fx,fy,fz] of tips){
+   const fl=new T.Mesh(cone,flameMat);fl.position.set(fx,fy,fz);fl.visible=false;body.add(fl);flames.push(fl)
+  }
+ }
  const reach=name==='Sports Car'||name==='Sedan'?22:name==='Ambulance'||name==='SUV'?20:name==='Campus Bus'?24:bike?13:17
  const wide=name==='Campus Bus'?4.2:name==='Ambulance'||name==='SUV'?3.6:bike?1.8:2.8
  const phys=bike?null:createVehiclePhysics(name,s,x,z,angle)
@@ -590,8 +603,10 @@ export function vehicle(parent,name,x,z,angle){
  for(const b of beams)b.visible=false
  const heave={x:0,v:0},pitch={x:0,v:0},roll={x:0,v:0},hz=bike?3.2:name==='Sports Car'?2.5:name==='E-cart'?2.1:name==='Campus Bus'?1.4:1.8
  const spring=(q,target,dt,rate,damping,limit)=>{const w=rate*2*pi;q.v+=(w*w*(target-q.x)-2*damping*w*q.v)*dt;q.x=clamp(q.x+q.v*dt,-limit,limit)}
+ let brakeHeat=0,burnT=0
  const lamps=(on,braking)=>{lens.emissiveIntensity=on?6.5:0;tail.emissiveIntensity=braking?8.5:on?2.2:0}
  return {name,x,z,angle,root,body,s,phys,wheels,beams,lamps,
+  popExhaust(len=.085){burnT=Math.max(burnT,len)},
   syncPhys(st){
    // Map rigidbody CoM height to visual root height so tire bottoms rest flush on road y=0.055
    const baseLift=phys.restChassisY-.055
@@ -605,7 +620,19 @@ export function vehicle(parent,name,x,z,angle){
     w.wheel.rotation.z=-wi.rotation
    }
   },
-  update(dt,v,steer,acc,siren,t,bump=0,lateral=0){
+  update(dt,v,steer,acc,siren,t,bump=0,lateral=0,braking=false){
+   if(!bike){
+    // Friction thermal glow on brake rotors proportional to braking deceleration * speed
+    const heatIn=braking&&Math.abs(v)>3.5?Math.abs(v)*.032:0
+    const cooling=(0.35+Math.abs(v)*.04)*dt
+    brakeHeat=clamp(brakeHeat+heatIn*dt-cooling*brakeHeat-.08*dt,0,1)
+    rotorMat.emissiveIntensity=brakeHeat>0.22?Math.pow((brakeHeat-0.22)/.78,1.5)*4.2:0
+    if(burnT>0){
+     burnT=Math.max(0,burnT-dt)
+     const sc=.75+Math.random()*.55
+     for(const fl of flames){fl.visible=burnT>0;fl.scale.set(sc,sc,sc*(.8+Math.random()*.6))}
+    }else if(flames.length&&flames[0].visible)for(const fl of flames)fl.visible=false
+   }
    if(!phys){
     for(let {wheel,pivot,front} of wheels){
      wheel.rotateZ(-v*dt/r)

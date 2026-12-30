@@ -10,6 +10,7 @@ void main() {
 }`
 
 const SKY_FRAG = `
+uniform sampler2D panorama;
 uniform vec3 uSunDir;
 uniform vec3 uMoonDir;
 uniform float uDay;
@@ -158,6 +159,15 @@ void main() {
     col = mix(col, cirrusCol, cirrus * 0.26 * cloudFade * (1.0 - cloud * 0.6));
   }
 
+  // Rotate the evening panorama with the solar azimuth, keeping its ground below the skyline.
+  if (dir.y > 0.0 && uDay > 0.0) {
+    float az = atan(dir.z,dir.x) - atan(uSunDir.z,uSunDir.x);
+    vec2 uv = vec2(az * 0.15915494 + 0.605, 0.52 + asin(clamp(dir.y,0.,1.)) * 0.30);
+    vec3 hdr = texture2D(panorama, uv).rgb;
+    float blend = smoothstep(0.0,0.095,dir.y) * uDay * (0.28 + 0.51*uGold);
+    col = mix(col,hdr * 0.83,blend * (1.0-smoothstep(.967,.999,sunDot)));
+  }
+
   // Soft ground hemisphere bounce below horizon (keeps reflections natural)
   if (dir.y < 0.0) {
     vec3 groundBounce = mix(vec3(0.018, 0.022, 0.032), vec3(0.32, 0.27, 0.22), uDay);
@@ -168,8 +178,10 @@ void main() {
   gl_FragColor = vec4(max(col, vec3(0.0)), 1.0);
 }`
 
-export function createSkySystem(renderer, scene) {
+export function createSkySystem(renderer, scene, panorama) {
+  panorama.wrapS = T.RepeatWrapping
   const uniforms = {
+    panorama: {value: panorama},
     uSunDir: { value: new T.Vector3(0.6, 0.2, 0.7).normalize() },
     uMoonDir: { value: new T.Vector3(-0.55, 0.55, -0.62).normalize() },
     uDay: { value: 1 },
@@ -240,9 +252,9 @@ export function createSkySystem(renderer, scene) {
       const next = pmrem.fromScene(probeScene, 0.015)
       if (skyRT) skyRT.dispose()
       skyRT = next
-      scene.environment = skyRT.texture
-      scene.environmentRotation.set(0, 0, 0)
     }
+    scene.environment = skyRT.texture
+    scene.environmentRotation.set(0, 0, 0)
   }
 
   return { dome, uniforms, update, roomEnv }

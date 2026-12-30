@@ -1,20 +1,39 @@
 import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js'
 import {surfaceState} from './materials'
+import {HDRLoader} from 'three/addons/loaders/HDRLoader.js'
 import {createSkySystem} from './sky'
 export {T}
 export const $=id=>document.getElementById(id), pi=Math.PI, sin=Math.sin, cos=Math.cos, clamp=T.MathUtils.clamp
 export let seed=71234
 export function rand(){seed=seed*16807%2147483647;return seed/2147483647}
 export const scene=new T.Scene(), camera=new T.PerspectiveCamera(62,1,.055,840)
-export const renderer=new T.WebGLRenderer({canvas:$('view'),antialias:false,powerPreference:'high-performance'})
-renderer.shadowMap.enabled=true
-renderer.shadowMap.type=T.PCFShadowMap
-const maxAniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()||4)
+function createRenderer(){
+ const canvas=$('view')
+ if(new URLSearchParams(location.search).get('cpu')==='1')return null
+ try{
+  const context=canvas.getContext('webgl2',{alpha:true,antialias:false,powerPreference:'high-performance'})
+  if(context){
+   const gl=new T.WebGLRenderer({canvas,context})
+   gl.shadowMap.enabled=true
+   gl.shadowMap.type=T.PCFShadowMap
+   gl.shadowMap.autoUpdate=false
+   gl.shadowMap.needsUpdate=true
+   gl.toneMapping=T.ACESFilmicToneMapping
+   gl.toneMappingExposure=EXPOSURE
+   return gl
+  }
+ }catch(error){
+  console.warn('Starting software 3D',error)
+  // A failed WebGL initialization can leave this surface bound to GL.
+  canvas.replaceWith(canvas.cloneNode(false))
+ }
+ return null
+}
 // Single ACES Filmic output transform: Light mode tone-maps in WebGL; Full mode tone-maps inside createPost()
-renderer.toneMapping=T.ACESFilmicToneMapping
 export const EXPOSURE=0.95
-renderer.toneMappingExposure=EXPOSURE
+export const renderer=createRenderer()
+const maxAniso=renderer?Math.min(8,renderer.capabilities.getMaxAnisotropy()||4):1
 export const sunDir=new T.Vector3(0.6,0.22,0.7).normalize()
 export const atmos={
   fogColor:new T.Color(0xdcc2b0),
@@ -26,6 +45,13 @@ export const atmos={
   inside:false,
 }
 export function resize(){
+ if(!renderer){
+  const scale=Math.min(devicePixelRatio||1,768/innerWidth,432/innerHeight)
+  $('view').width=Math.round(innerWidth*scale)
+  $('view').height=Math.round(innerHeight*scale)
+  camera.aspect=innerWidth/Math.max(1,innerHeight);camera.updateProjectionMatrix()
+  return
+ }
  // Allow up to crisp 4K UHD (3840x2160) on HiDPI/4K displays; DRS in perf.js adapts internal geometry scale
  const cap=Math.min(Math.max(devicePixelRatio||1,1),3840/Math.max(1,innerWidth),2160/Math.max(1,innerHeight))
  renderer.setPixelRatio(cap)
@@ -42,8 +68,13 @@ export async function loadTextures(){
   t.colorSpace=T.SRGBColorSpace;t.anisotropy=maxAniso;t.wrapS=t.wrapT=T.RepeatWrapping
   textures[name]=t
  }))
- skySys=createSkySystem(renderer,scene)
- skySys.update({sunDir,day:1,gold:.75,night:0,time:17.1,inside:false,elapsed:0})
+ if(textures.brick_wall_02)surfaceState.brickTex.value=textures.brick_wall_02
+ if(textures.grey_tiles)surfaceState.tileTex.value=textures.grey_tiles
+ surfaceState.hasPhoto.value=(textures.brick_wall_02&&textures.grey_tiles)?1:0
+ if(!renderer)return
+ const hdr=await new HDRLoader().loadAsync(ASSETS.evening)
+ skySys=createSkySystem(renderer,scene,hdr)
+ // light() bakes the environment once the actual time and camera are known.
 }
 export function painted(w,h,fn){
  const c=document.createElement('canvas');c.width=w;c.height=h
@@ -58,11 +89,46 @@ export function mat(c,props){
  if(!props)mats.set(c,m)
  return m
 }
+// Derive tileable relief and roughness from the same grain and grout as the base colour.
+const reliefMaps=new Map()
+function relief(id,image){
+ if(reliefMaps.has(id))return reliefMaps.get(id)
+ const w=image.width,h=image.height,c=document.createElement('canvas')
+ c.width=w;c.height=h
+ const ctx=c.getContext('2d')
+ ctx.drawImage(image,0,0)
+ const pixels=ctx.getImageData(0,0,w,h).data
+ const grey=new Float32Array(w*h),normal=new Uint8Array(w*h*4),rough=new Uint8Array(w*h*4)
+ for(let i=0;i<grey.length;i++)grey[i]=(pixels[i*4]+2*pixels[i*4+1]+pixels[i*4+2])/1020
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x,k=i*4
+  const dx=grey[y*w+(x+w-1)%w]-grey[y*w+(x+1)%w]
+  const dy=grey[((y+1)%h)*w+x]-grey[((y+h-1)%h)*w+x]
+  const scale=127/Math.hypot(dx,dy,1)
+  normal[k]=128+dx*scale;normal[k+1]=128+dy*scale;normal[k+2]=128+scale
+  rough[k+1]=clamp(240-90*grey[i]+80*(Math.abs(dx)+Math.abs(dy)),120,255)
+  rough[k+3]=normal[k+3]=255
+ }
+ const maps=[normal,rough].map(bytes=>{
+  const t=new T.DataTexture(bytes,w,h)
+  t.flipY=true;t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=maxAniso
+  t.generateMipmaps=true;t.minFilter=T.LinearMipmapLinearFilter;t.magFilter=T.LinearFilter;t.needsUpdate=true
+  return t
+ })
+ reliefMaps.set(id,maps)
+ return maps
+}
 export function tex(id,x=1,y=1,color=0xffffff){
  const key=[id,x,y,color].join(':')
  if(!mats.has(key)){
   const t=textures[id].clone();t.repeat.set(x,y);t.needsUpdate=true
   const m=mat(color,{map:t});if(id==='grey_tiles')m.color.multiplyScalar(1.62)
+  if(renderer&&(id==='asphalt_02'||id==='grey_tiles')){
+   const [n,r]=relief(id,t.image)
+   m.normalMap=n.clone();m.roughnessMap=r.clone()
+   for(const map of [m.normalMap,m.roughnessMap]){map.repeat.copy(t.repeat);map.needsUpdate=true}
+   m.normalScale.setScalar(id==='grey_tiles'?1.6:1.15)
+  }
   mats.set(key,m)
  }
  return mats.get(key)
@@ -91,13 +157,17 @@ export function rod(p,c,a,b,r){
  const d=new T.Vector3(...b).sub(new T.Vector3(...a)),m=a.map((x,i)=>(x+b[i])/2)
  const o=cyl(p,c,...m,r,d.length());o.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize());return o
 }
+const illuminated=[]
 export function sign(p,label,x,y,z,w,h,bg='#182734',fg='#fff',rot=0){
  const map=painted(768,Math.max(56,Math.round(768*h/w)),(g,W,H)=>{
   if(bg){g.fillStyle=bg;g.fillRect(0,0,W,H)}
   g.fillStyle=fg;g.textAlign='center';g.textBaseline='middle';g.font='bold '+(H*.68)+'px Arial'
   g.fillText(label,W/2,H*.54,W*.94)
  })
- return plane(p,new T.MeshBasicMaterial({map,transparent:!bg,alphaTest:.15}),x,y,z,w,h,rot)
+ const face=mat(0xffffff,{map,emissive:0xffffff,emissiveMap:map,emissiveIntensity:.35,transparent:!bg,alphaTest:.15})
+ face.userData.look='none'
+ illuminated.push(face)
+ return plane(p,face,x,y,z,w,h,rot)
 }
 export let contactMat
 export function shade(p,x,y,z,w,d){
@@ -150,8 +220,6 @@ void shadowMax
 export const sun=new T.DirectionalLight(0xffcb8d,3.8)
 const hemi=new T.HemisphereLight(0x8bb8f7,0x765c44,1.02)
 scene.add(hemi,sun,sun.target)
-renderer.shadowMap.autoUpdate=false
-renderer.shadowMap.needsUpdate=true
 sun.castShadow=true;sun.shadow.mapSize.set(1024,1024)
 Object.assign(sun.shadow.camera,{left:-32,right:32,top:32,bottom:-32,near:1,far:240})
 sun.shadow.camera.updateProjectionMatrix()
@@ -167,8 +235,8 @@ export const pool=new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite
 // Golden hour peaks shortly before sunset and again just after sunrise
 export const golden=time=>clamp(Math.min(time-5.4,19.4-time),0,1)*clamp(1.55-Math.min(Math.abs(time-17.2),Math.abs(time-7.15)*1.3)/1.55,0,1)
 const noonHaze=new T.Color(0xc2d5e8),duskHaze=new T.Color(0xe6a16e),nightHaze=new T.Color(0x0c1526)
-const skyDay=new T.Color(0x9bc4f7),skyGold=new T.Color(0x7ca2ec),skyNight=new T.Color(0x28436e)
-const earthDay=new T.Color(0x88735b),earthGold=new T.Color(0x785239),earthNight=new T.Color(0x16202e)
+const skyDay=new T.Color(0x9bc4f7),skyGold=new T.Color(0x7ca2ec),skyNight=new T.Color(0x859eca)
+const earthDay=new T.Color(0x88735b),earthGold=new T.Color(0x785239),earthNight=new T.Color(0x766560)
 const amber=new T.Color(0xffa450),noonSun=new T.Color(0xfff4e0),moonCol=new T.Color(0x8ab0e6)
 const fwd=new T.Vector3(),snapLight=new T.Matrix4(),snapInv=new T.Matrix4(),tmpP=new T.Vector3(),upVec=new T.Vector3(0,1,0),lastSunPos=new T.Vector3(1e9,0,0),lastSunTarget=new T.Vector3(1e9,0,0)
 export const toSun=new T.Vector3()
@@ -178,6 +246,7 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  const day=clamp(Math.min(time-5.5,19.4-time),0,1),gold=golden(time),night=clamp(1-day*1.22,0,1)
  const dusk=clamp(Math.max((time-17.35)/1.35,(6.95-time)/1.1),0,1)
  surfaceState.night.value=inside?0:dusk
+ for(const face of illuminated)face.emissiveIntensity=inside?.4:.32+dusk*2.45
  // HDR emissive lamps trigger clean optical bloom after dusk without blowing out daylight
  lamp.color.copy(lampColour).multiplyScalar(1.1+dusk*4.8)
  pool.opacity=inside?0:dusk*(fullFx?.16:.40)
@@ -203,7 +272,7 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,s
  // Open sky fills shade with cool cerulean while low grazing sun stays warm amber-gold
  hemi.color.copy(skyNight).lerp(skyDay,day).lerp(skyGold,gold*.85)
  hemi.groundColor.copy(earthNight).lerp(earthDay,day).lerp(earthGold,gold*.7)
- hemi.intensity=inside?1.2:(.40+day*.56-gold*.08)
+ hemi.intensity=inside?1.2:(.40+day*.56-gold*.08+night*.65)
  sun.intensity=inside?1.35:(.46+day*3.7+gold*.55)
  sun.color.copy(moonCol).lerp(noonSun,clamp(day*1.6,0,1)).lerp(amber,gold*.8)
  sun.shadow.normalBias=inside?.015:.024

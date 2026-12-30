@@ -161,7 +161,12 @@ function pot(g,x,y,z,s=1){
 }
 function theatre(){
  const g=oat,terrace=0xb48875,edge=0xe5c8b5
- const paving=surface('#deb894',32,16,17);paving.map.repeat.set(18,19);paving.userData.look='hard'
+ const paving=tex('grey_tiles',18,16,0xffe3ce);paving.userData.look='hard'
+ const bronze=mat(0x986b47,{metalness:.72,roughness:.33})
+ bronze.userData.look='metal'
+ const reveals=new T.CylinderGeometry(1.31,1.31,.64,40,1,true)
+ const liner=mat(0x633421,{side:T.DoubleSide,metalness:.26,roughness:.54})
+ liner.userData.look='metal'
  mesh(g,new T.PlaneGeometry(104,94,14,14),paving,0,.039,-7,1,1,1,false).rotation.x=-pi/2
  // Four floors of circular openings in a folded brick screen. The courtyard behind the holes is open.
  const panel=new T.Shape()
@@ -176,6 +181,18 @@ function theatre(){
  for(let i=0;i<14;i++){
   const a=(i-6.5)*.099,r=49,frame=group(g,r*sin(a),0,-r*cos(a),-a)
   mesh(frame,geo,shell,0,12.16,0)
+  // Projecting eaves, a setback roof rail and angled brackets follow the curved screen.
+  box(frame,bronze,0,26.24,.22,4.96,.14,1.65)
+  box(frame,steel,0,27.1,-.36,5,.055,.055)
+  for(const s of [-1,1]){
+   cyl(frame,steel,s*1.99,26.63,-.36,.04,.96)
+   rod(frame,bronze,[s*1.97,25.45,.42],[s*1.97,26.18,.96],.055)
+   cyl(frame,bronze,s*1.94,19.16,.5,.085,13.92)
+  }
+  if(i===6||i===7){
+   box(frame,dark,0,10.72,.42,4.95,1.42,.28)
+   sign(frame,i===6?'LPU    /    OPEN AIR':'THEATRE',0,10.72,.575,4.72,1.08,'#192128','#ffcd83')
+  }
   box(frame,0x76463c,-2.34,17.63,.34,.36,17.1,.49)
   box(frame,brick2,.01,4.53,-6,5.04,9.06,11.52)
   box(frame,i%3?0x29262a:0x595952,0,17.45,-4.85,5.7,17,1)
@@ -184,6 +201,11 @@ function theatre(){
   if([2,3,4,5,8,11,12].includes(i))box(frame,brick2,0,26.9,-2.5,5.24,1.52,3)
   for(let k=0;k<4;k++){
    const y=12.1+k*3.32
+   mesh(frame,reveals,liner,0,y+1.74,.22).rotation.x=pi/2
+   ring(frame,bronze,0,y+1.74,.54,1.36,.084)
+   ring(frame,0xc68760,0,y+1.74,.435,1.48,.058)
+   box(frame,glass,0,y+1.61,-4.28,4.75,2.87,.12)
+   box(frame,lamp,0,y+2.96,-2.9,3.66,.05,.12)
    box(frame,0x684e40,0,y,-2,5.37,.26,4.1)
    box(frame,0x383835,0,y+1.12,-.33,5,.053,.056)
    for(let n=-3;n<=3;n++)box(frame,0x454443,n*.36,y+.63,-.32,.021,.64,.024)
@@ -219,6 +241,25 @@ function theatre(){
   for(let k=-row;k<=row;k++)pot(g,k*1.112,H,z,1.08)
  }
  for(let s of [-1,1]){
+  for(const [u,y,v] of [[11.8,4.8,-22],[10.9,9.6,-36]]){
+   const [X,Z]=local(s*u,v)
+   lampSpots.push([X,y,Z])
+  }
+  // Tubular handrails and inset step lighting along the existing walkable stairs.
+  for(const side of [-1,1]){
+   const point=j=>[s*(9.1+j*.194+side*1.42),1.16+j*.15,-14.21-j*11/26]
+   rod(g,bronze,point(0),point(25),.061)
+   for(let j=0;j<=25;j+=5){
+    const [x,y,z]=point(j)
+    cyl(g,steel,x,y-.24,z,.046,.48)
+    box(g,lamp,x-s*side*.17,y-.67,z+.21,.115,.11,.15)
+   }
+  }
+  for(const side of [-1,1]){
+   const x=s*9.84+side*1.07
+   rod(g,steel,[x,4.94,-27],[x,10.18,-39.6],.052)
+   for(let j=0;j<=6;j++)cyl(g,steel,x,4.43+j*.875,-27-j*2.1,.04,1.05)
+  }
   for(let j=0;j<21;j++)pot(g,s*(j*.529+.08),.03,-11.62-j*.638,.88)
   for(let j=0;j<26;j++){
    const h=(j+1)*.15,z=-14.21-j*11/26,u=9.1+j*.194
@@ -418,6 +459,9 @@ function network(){
   }
  }
  for(const l of of('highway'))dashes(l.q,9,4,.22)
+ for(const l of of('asphalt','concrete')){
+  if(l.w>=7&&l.q!==osm.roads[18460])dashes(l.q,7,2.65,.14)
+ }
  dashes(osm.roads[18460],7,3,.18)
  wheelRuts(of('dirt'))
  for(const [w,...q] of map.water)for(let i=1;i<q.length;i++){
@@ -444,6 +488,7 @@ export const blocks=[]
 const shapes={}
 const paints={white:0xe4e0d7,hall:0xd5d1c8,studio:0xd9c3a5,gurudwara:0xf2eee2}
 const homes=[0xd8c9b0,0xc7b19c,0xc2c6c2,0xd2b29a,0xe0d6c2,0xb9a79a]
+const fan=new T.CylinderGeometry(.245,.245,.032,12)
 function structure(key,n,style,poly){
  const q=closed(poly),high=3.42*n
  shapes[key]=q
@@ -477,7 +522,16 @@ function structure(key,n,style,poly){
    const x=-L/2+pitch*(b+.5),colored=academic&&b%4===1
    box(face,colored?[0xd98433,0xd9b23c,0x71a04f][accent%3]:paintWith,x,high/2,.143,pitch*(host?.32:.375),high,.46)
    if(b>0)box(face,host?0xbbada1:steel,x-pitch/2,high/2,.159,.099,high,.12)
-   if(host&&b%2===0)for(let k=1;k<n;k+=2)box(face,0xc6b6a4,x+.9,3.42*k+2.45,.37,.86,.55,.43)
+   if(host&&b%2===0)for(let k=1;k<n;k+=2){
+    const y=3.42*k+2.45
+    box(face,0xc6b6a4,x+.9,y,.44,.94,.61,.46)
+    mesh(face,fan,dark,x+.79,y,.68).rotation.x=pi/2
+    for(let i=-2;i<=2;i++)box(face,steel,x+.79,y+i*.083,.7,.48,.024,.028)
+    rod(face,steel,[x+1.29,y-.19,.52],[x+1.52,y-.59,.19],.036)
+   }
+   if((academic||style==='study')&&b%3===1){
+    for(let i=-1;i<=1;i++)box(face,0xb3673e,x+i*.42,high*.5+1.63,.56,.095,high-3.26,.85,.42)
+   }
    if(academic&&b%4===3)for(let k=1;k<n;k++){
     box(face,0x3d7d6b,x,3.42*k+.93,.5,pitch*.92,.86,.1)
     box(face,0xd8cdbb,x,3.42*k+.42,.34,pitch*.96,.18,.46)
@@ -488,6 +542,12 @@ function structure(key,n,style,poly){
    }
   }
   if(L>14){
+   box(face,steel,0,high+.24,.14,L,.12,1.22)
+   for(const s of [-1,1]){
+    const u=s*(L*.5-.32)
+    cyl(face,steel,u,high*.5,.29,.091,high)
+    for(let i=1;i<n;i++)cyl(face,dark,u,i*3.42,.29,.12,.105)
+   }
    box(face,0xbeb099,0,high+.28,-4,5,.73,4)
    if(host)for(let i=0;i<3;i++)cyl(face,0x34363a,i*2-2,high+1.1,-4,.76,1.77)
    if(style==='study'){
@@ -753,7 +813,13 @@ function door(name,type,key,near,info){
  const w=nearestWall(key,near),g=group(fixed,w.x+w.nx*.3,0,w.z+w.nz*.3,w.dir)
  box(g,glass,0,1.73,.3,4.15,3.46,.3)
  for(let j of [-2,0,2])box(g,steel,j,1.67,.49,.086,3.36,.072)
- box(g,0x4f4641,0,3.6,1.1,5.6,.21,2.1)
+ soft(g,dark,0,3.6,1.1,5.9,.26,2.42)
+ box(g,dark,0,4.17,2.04,5.75,1.08,.21)
+ for(const s of [-1,1]){
+  rod(g,steel,[s*2.48,5.52,.48],[s*2.48,3.72,2.14],.036)
+  cyl(g,steel,s*.14,1.42,.62,.034,.72)
+ }
+ for(let i=-3;i<=3;i++)cyl(g,lamp,i*.8,3.46,1.86,.105,.046)
  sign(g,name.toUpperCase(),0,4.2,2.16,5.6,.92,'#813833')
  floor(g,stone,0,.085,2.4,6,4.4)
  const p=place(name,type,w.x+w.nx*4.9,w.z+w.nz*4.9,info,w.dir)
@@ -936,11 +1002,12 @@ function planting(){
  }
 }
 
-// colours that are clipped hedges and planting, village windows, or bare steelwork
+// colours that are clipped hedges and planting, village windows, stone terraces/slabs, solar glass, or steelwork
 const greens=new Set([0x72802c,0x69852b,0x65822a,0x436a2b,0x5f7f38,0x55705c])
+const stones=new Set([0xb48875,0xe5c8b5,0x976d5b,0xbc9580,0xbcb19f,0xdcc2a4,0xc9bca1,0xd1b393,0xd8cdbb,0xab9b84])
 const dress=dresser(m=>{
  const c=m.color.getHex()
- return greens.has(c)?'leafy':c===0x2f3b40?'window':c===dark||c===steel?'metal':m.map?'hard':'plaster'
+ return greens.has(c)?'leafy':c===0x2f3b40?'window':c===0x2c3f5e?'solar':stones.has(c)?'tile':c===dark||c===steel?'metal':m.map?'hard':'plaster'
 })
 
 export const mapArt={ground:[],roads:lines,blocks,water:map.water,labels:map.labels,colors:kinds}

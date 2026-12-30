@@ -16,9 +16,9 @@ const PROFILES={
 
 export function createAudioEngine(){
  let ctx=null,master=null,active=false,muted=false
- let osc1,osc2,subOsc,turboOsc,sirenOsc,sirenGain,turboGain
+ let osc1,osc2,subOsc,turboOsc,whineOsc,whineGain,sirenOsc,sirenGain,turboGain
  let engFilter,engGain,screechFilter,screechGain,windFilter,windGain,gravelFilter,gravelGain
- let currentVehicle=''
+ let currentVehicle='',sharedNoise=null
 
  function makeNoiseBuffer(ac,seconds=2){
   const len=ac.sampleRate*seconds,buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0)
@@ -49,10 +49,14 @@ export function createAudioEngine(){
   osc2.connect(g2).connect(engFilter)
   subOsc.connect(gs).connect(engFilter)
 
-  // Subtle turbo / electric inverter whistle
+  // Subtle turbo / electric inverter whistle + speed-coupled transmission whine
   turboOsc=ctx.createOscillator();turboOsc.type='sine'
   turboGain=ctx.createGain();turboGain.gain.value=0
   turboOsc.connect(turboGain).connect(master)
+
+  whineOsc=ctx.createOscillator();whineOsc.type='triangle'
+  whineGain=ctx.createGain();whineGain.gain.value=0
+  whineOsc.connect(whineGain).connect(master)
 
   // Smooth filtered emergency hi-lo siren
   const sirenFilter=ctx.createBiquadFilter();sirenFilter.type='lowpass';sirenFilter.frequency.value=2200
@@ -60,7 +64,7 @@ export function createAudioEngine(){
   sirenGain=ctx.createGain();sirenGain.gain.value=0
   sirenOsc.connect(sirenFilter).connect(sirenGain).connect(master)
 
-  const noiseBuf=makeNoiseBuffer(ctx,2)
+  const noiseBuf=sharedNoise=makeNoiseBuffer(ctx,2)
   // Tire screech (high-Q resonant bandpass noise)
   const sn=ctx.createBufferSource();sn.buffer=noiseBuf;sn.loop=true
   screechFilter=ctx.createBiquadFilter();screechFilter.type='bandpass';screechFilter.frequency.value=1180;screechFilter.Q.value=7.5
@@ -79,7 +83,7 @@ export function createAudioEngine(){
   gravelGain=ctx.createGain();gravelGain.gain.value=0
   gn.connect(gravelFilter).connect(gravelGain).connect(master)
 
-  osc1.start();osc2.start();subOsc.start();turboOsc.start();sirenOsc.start();sn.start();wn.start();gn.start()
+  osc1.start();osc2.start();subOsc.start();turboOsc.start();whineOsc.start();sirenOsc.start();sn.start();wn.start();gn.start()
   active=true
   return true
  }
@@ -108,7 +112,7 @@ export function createAudioEngine(){
    a.connect(g).connect(master);a.start();a.stop(now+(heavy?.18:.12))
   },
 
-  // Mechanical gearshift clunk + brief exhaust pop/burble for cars
+  // Mechanical gearshift clunk + filtered exhaust overrun crackle pop on cars
   shift(isSports=false,up=true){
    if(muted||!active||!ctx)return
    const now=ctx.currentTime
@@ -119,6 +123,36 @@ export function createAudioEngine(){
    g.gain.setValueAtTime(isSports?.16:.08,now)
    g.gain.exponentialRampToValueAtTime(.001,now+.095)
    a.connect(g).connect(master);a.start();a.stop(now+.10)
+   if(isSports&&sharedNoise){
+    const s=ctx.createBufferSource();s.buffer=sharedNoise
+    const f=ctx.createBiquadFilter();f.type='bandpass';f.frequency.value=up?340:260;f.Q.value=1.8
+    const ng=ctx.createGain();ng.gain.setValueAtTime(.18,now+.02);ng.gain.exponentialRampToValueAtTime(.001,now+.11)
+    s.connect(f).connect(ng).connect(master);s.start(now+.015);s.stop(now+.12)
+   }
+  },
+
+  // Dual-tone car horn / heavy bus air horn
+  horn(name='Sedan'){
+   if(muted||!active||!ctx)return
+   const now=ctx.currentTime,bus=name==='Campus Bus'
+   const freqs=bus?[185,233]:name==='Sports Car'?[440,554]:[392,494]
+   for(const hz of freqs){
+    const a=ctx.createOscillator(),g=ctx.createGain()
+    a.type='sawtooth';a.frequency.value=hz
+    const f=ctx.createBiquadFilter();f.type='lowpass';f.frequency.value=bus?950:1800
+    g.gain.setValueAtTime(.001,now);g.gain.linearRampToValueAtTime(bus?.09:.055,now+.02);g.gain.exponentialRampToValueAtTime(.001,now+(bus?.36:.22))
+    a.connect(f).connect(g).connect(master);a.start(now);a.stop(now+(bus?.38:.24))
+   }
+  },
+
+  // Puddle hydroplane water splash noise burst
+  splash(intensity=.5){
+   if(muted||!active||!ctx||!sharedNoise)return
+   const now=ctx.currentTime,k=Math.min(1,Math.max(.15,intensity))
+   const s=ctx.createBufferSource();s.buffer=sharedNoise
+   const f=ctx.createBiquadFilter();f.type='bandpass';f.frequency.setValueAtTime(750,now);f.frequency.exponentialRampToValueAtTime(1900,now+.18);f.Q.value=.9
+   const g=ctx.createGain();g.gain.setValueAtTime(.11*k,now);g.gain.exponentialRampToValueAtTime(.001,now+.22)
+   s.connect(f).connect(g).connect(master);s.start(now);s.stop(now+.24)
   },
 
   // Realistic crunch thud when colliding with a building/wall
@@ -138,6 +172,7 @@ export function createAudioEngine(){
    if(!v||paused||muted){
     engGain.gain.setTargetAtTime(0,now,.06)
     turboGain.gain.setTargetAtTime(0,now,.06)
+    whineGain.gain.setTargetAtTime(0,now,.06)
     sirenGain.gain.setTargetAtTime(0,now,.06)
     screechGain.gain.setTargetAtTime(0,now,.05)
     windGain.gain.setTargetAtTime(0,now,.08)
@@ -167,13 +202,16 @@ export function createAudioEngine(){
     const load=.45+throttle*.55
     engFilter.frequency.setTargetAtTime(pr.filterBase+(pr.filterMax-pr.filterBase)*rpmNorm*load,now,.05)
     engGain.gain.setTargetAtTime(pr.vol*(.42+.58*rpmNorm)*(.68+.32*throttle),now,.05)
-    // Turbo / electric inverter whine
+    // Turbo / electric inverter whine + speed-coupled transmission whine
     const tVol=pr.turbo*Math.pow(rpmNorm,1.6)*(.4+.6*throttle)
     turboOsc.frequency.setTargetAtTime(v.name==='E-cart'?320+rpmNorm*920:950+rpmNorm*1900,now,.06)
     turboGain.gain.setTargetAtTime(tVol,now,.07)
+    whineOsc.frequency.setTargetAtTime(220+speedNorm*680,now,.06)
+    whineGain.gain.setTargetAtTime(v.name==='Sports Car'||v.name==='Sedan'?speedNorm*.014:0,now,.07)
    }else{
     engGain.gain.setTargetAtTime(0,now,.05)
     turboGain.gain.setTargetAtTime(0,now,.05)
+    whineGain.gain.setTargetAtTime(0,now,.05)
    }
 
    // Authentic European/Indian hi-lo ambulance siren

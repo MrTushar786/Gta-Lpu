@@ -1,4 +1,4 @@
-﻿import {chromium} from 'playwright-core'
+import {chromium} from 'playwright-core'
 import {pathToFileURL} from 'node:url'
 import {mkdirSync} from 'node:fs'
 const browser=await chromium.launch({headless:true,args:['--enable-unsafe-swiftshader','--enable-webgl','--use-angle=swiftshader']})
@@ -9,7 +9,7 @@ page.on('console',m=>console.log(m.text().slice(0,400)))
 const shot=async n=>{await page.waitForTimeout(350);await page.screenshot({path:'review/'+n+'.jpg',quality:88})}
 mkdirSync('review',{recursive:true})
 await page.goto(pathToFileURL('Play LPU.html').href)
-await page.waitForSelector('#load',{state:'hidden',timeout:50000})
+await page.waitForSelector('#zone',{state:'visible',timeout:50000})
 console.log('booted')
 await shot('start')
 if(process.argv.includes('views')){
@@ -35,7 +35,7 @@ if(process.argv.includes('more')){
  await travel('Uni Hospital');await key('e');await click('Start assignment');await shot('van')
  await key('v');await click('E-cart');await shot('cart');await key('v');await click('Bicycle');await shot('bike')
  await key('Escape');await click('Change time');await click('Night');await shot('night')
- await page.reload();await page.waitForSelector('#load',{state:'hidden',timeout:60000})
+ await page.reload();await page.waitForSelector('#zone',{state:'visible',timeout:60000})
  if(await page.locator('#xp').textContent()!=='35 XP')throw Error('Saved XP check failed')
  console.log('Saved XP after reload passed')
 }

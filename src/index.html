@@ -2,72 +2,9 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>LPU • Campus Life</title>
-<style>
-@font-face{font-family:Barlow;src:url(data:font/woff2;base64,@barlow-condensed@)}
-@font-face{font-family:Inter;src:url(data:font/woff2;base64,@inter@)}
-*{box-sizing:border-box}body{margin:0;background:#112332;color:white;font:14px Inter,Arial;overflow:hidden;user-select:none;--gold:#ff982f;--glass:rgba(13,24,32,.84);--gap:clamp(16px,2.5vw,42px)}
-canvas#view,#shade,#hud,#overlay,#load{position:fixed;inset:0;width:100%;height:100%}canvas#view{touch-action:none;cursor:grab}canvas#view:active{cursor:grabbing}
-#shade{background:linear-gradient(#08101c28,transparent 16%,transparent 78%,#07101c38);pointer-events:none}
-#hud{pointer-events:none}button{border:none;background:transparent;font:inherit;color:inherit;cursor:pointer;pointer-events:auto;padding:0}button:hover{color:var(--gold)}button:focus-visible{outline:2px solid var(--gold)}
-svg{width:20px;height:20px;flex:none;vertical-align:middle}
-.row,.glass,button{display:flex;align-items:center;gap:10px}
-.glass{background:var(--glass);box-shadow:0 4px 16px #14243130,inset 0 0 0 1px #ffffff26;backdrop-filter:blur(5px);border-radius:13px}
-#brand{position:absolute;top:var(--gap);left:var(--gap);filter:drop-shadow(0 2px 5px #10212b77);gap:14px}
-#logo{font:52px/.87 Barlow;letter-spacing:-1px;transform:skew(-10deg);color:var(--gold)}
-#brand b{font:27px/.98 Barlow;letter-spacing:1px}#brand small{font-size:10px;letter-spacing:2.6px;display:block;margin-top:5px}
-#brand div+div{border-left:1px solid #fff9;padding-left:14px}
-#right{position:absolute;top:var(--gap);right:var(--gap)}
-#status{padding:0 17px;height:46px;font-size:15px;font-variant-numeric:tabular-nums}#status svg,#area svg,.amber{color:var(--gold)}
-#hpWrap{width:76px;height:7px;border-radius:99px;background:#ffffff24;overflow:hidden}#hpFill{height:100%;width:100%;background:#ff6b35;transition:width .12s}
-.square{width:46px;height:46px;justify-content:center}
-#corner{position:absolute;bottom:var(--gap);left:var(--gap);flex-direction:column;gap:13px}
-#radar{border-radius:50%;width:clamp(135px,13vw,192px);border:3px solid #fffc;box-shadow:0 0 0 5px #0d19275e,0 6px 20px #0005;background:#223633}#radar:hover{border-color:var(--gold)}
-#mini{width:100%;border-radius:50%}
-#area{gap:6px;font-size:14px;text-shadow:0 2px 5px #000}#area svg{width:17px}
-#bar,#prompt,#toast{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap}
-#bar{bottom:var(--gap);gap:20px;padding:12px 19px;font-size:13px}
-kbd{display:inline-grid;place-items:center;font:12px Inter;min-width:22px;height:23px;padding:0 5px;border-radius:5px;color:white;background:#ffffff1a;border:1px solid #fff7;box-shadow:0 2px #0002}
-#prompt{bottom:112px;padding:10px 16px}#prompt kbd,#toast{background:var(--gold);color:#201909;border:none}
-#toast{top:15%;padding:11px 18px;max-width:90vw;white-space:normal}
-#ride{position:absolute;right:var(--gap);bottom:var(--gap);gap:12px;flex-direction:column;align-items:flex-end}
-#ride button{padding:12px 17px}#ride svg{width:25px;height:25px;color:var(--gold)}#speed{font:42px Barlow;text-shadow:0 2px 8px #0008}#speed small{font:13px Inter}
-#telemetry{display:flex;align-items:center;gap:8px;font:12px Inter;color:#dfe7ea;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums}#rpmBar{width:84px;height:5px;border-radius:99px;background:#ffffff2e;overflow:hidden}#rpmFill{height:100%;width:0%;background:linear-gradient(90deg,#39d98a,#ffae2b 75%,#ff3e30)}
-#perfHud{position:absolute;top:calc(var(--gap) + 54px);left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:8px;background:#0a141eb8;border:1px solid #ffffff20;font:11px Inter;color:#c9ffd6;font-variant-numeric:tabular-nums;letter-spacing:.3px;pointer-events:none}
-#hero{position:absolute;top:calc(var(--gap) + 68px);left:var(--gap);gap:14px;padding:8px 13px;text-align:left}#hero b{display:block;font:20px/1.05 Barlow;letter-spacing:.4px}#hero small{display:block;font-size:10px;letter-spacing:.6px;color:var(--gold)}
-#objective{position:absolute;top:calc(var(--gap) + 65px);right:var(--gap);padding:12px 18px;border-right:3px solid var(--gold)}
-#overlay,#load{display:grid;place-items:center;background:#0a141e8f;backdrop-filter:blur(6px);z-index:2}
-#panel{display:block;width:min(480px,94vw);max-height:92vh;overflow:auto;padding:26px;background:#10202afb;border-radius:20px;scrollbar-color:#455865 transparent}
-#panel.wide{width:min(1040px,95vw)}#panel h1{font:36px Barlow;margin:0;letter-spacing:.4px}#panel p{color:#c6d1d5;line-height:1.64;margin:10px 0 18px}#panel header{justify-content:space-between;margin-bottom:15px}
-.option{background:#ffffff0d;border:1px solid #ffffff14;border-radius:10px;min-height:49px;width:100%;padding:12px 16px;margin:8px 0;text-align:left;justify-content:space-between}
-.option:hover,.option.active{background:#ff9c2520;border-color:var(--gold);color:var(--gold)}
-.option small{font:12px Inter;color:#adbfc5}
-.mapgrid{display:grid;grid-template-columns:1.55fr 1fr;gap:20px}#atlas{display:block;margin:auto;max-width:100%;max-height:72vh;border-radius:14px;cursor:crosshair}
-#places{overflow:auto;max-height:min(42vh,352px)}#places button{padding:8px 12px;margin:4px 0;min-height:39px}
-.actions{display:flex;gap:8px}.primary{background:var(--gold);color:#14212b;justify-content:center}.primary:hover{background:#ffc279;color:#14212b}
-#load{background:#122430;font:36px Barlow}#load span{color:var(--gold)}[hidden]{display:none!important}
-#touch{display:none}
-@media(max-width:1000px){#bar{gap:10px;padding:9px}#bar button:first-child{display:none}#ride button{padding:10px}#corner{gap:7px}#area{font-size:12px}}
-@media(pointer:coarse),(max-width:750px){#touch{display:flex;position:absolute;bottom:9px;left:12px;gap:6px;pointer-events:auto;touch-action:none}#touch button{background:#112331bb;border:1px solid #fff6;border-radius:12px;font-size:20px;width:43px;height:46px;justify-content:center}#touch button:active{background:#e78f2f}#bar{display:none}#corner{bottom:73px}#radar{width:108px}#logo{font-size:34px}#brand b{font-size:18px}#brand small{display:none}#right{gap:5px}#status,.square{height:37px;font-size:12px;padding:0 8px;gap:4px}.square{width:36px}#ride{bottom:10px}#ride kbd,#audioToggle{display:none}#prompt{bottom:75px;font-size:12px;max-width:53vw;white-space:normal}#area{display:none}#hero{top:58px;padding:5px 9px;gap:8px}#hero b{font-size:15px}#hero kbd{display:none}#objective{top:106px;font-size:11px}.mapgrid{grid-template-columns:1fr}#atlas{max-height:52vh}#places{max-height:155px}#panel{padding:16px}#panel h1{font-size:27px}}
-@media(max-width:520px){#brand div+div,#status .divider,#xp,#status span:nth-child(4){display:none}#prompt{left:auto;right:12px;transform:none}#ride button{font-size:0;gap:0}#touch button{width:37px}}
-</style></head>
+<link rel="stylesheet" href="./game.css">
+</head>
 <body>
-<canvas id="view"></canvas><div id="shade"></div>
-<div id="hud">
-<div id="brand" class="row"><div id="logo">LPU</div><div><b>CAMPUS LIFE</b><small>PHAGWARA, IN</small></div></div>
-<div class="row" id="right">
-<button id="status" class="glass"><span data-i="sun"></span><span id="time">17:10</span><div id="hpWrap" hidden><div id="hpFill"></div></div><div class="divider"></div><span data-i="star"></span><span id="xp">0 XP</span></button>
-<button id="audioToggle" class="glass square" title="Sound" data-i="sound"></button>
-<button id="pause" class="glass square" title="Pause (Esc)" data-i="pause"></button>
-</div>
-<button id="hero" class="glass" data-key="t" title="Switch character (T)"></button>
-<button id="objective" class="glass" hidden></button>
-<div class="row" id="corner"><button id="radar" title="Campus map (M)"><canvas id="mini" width="420" height="420"></canvas></button><div class="row" id="area"><span data-i="pin"></span><span id="zone"></span></div></div>
-<div class="glass" id="bar"><button data-key="help"><kbd>W A S D</kbd> Move</button><button id="sprint"><kbd>Shift</kbd> Sprint</button><button data-key="j"><kbd>J</kbd> Fight</button><button data-key="e"><kbd>E</kbd> Interact</button><button data-key="v"><kbd>V</kbd> Cars</button><button data-key="m"><kbd>M</kbd> Map</button></div>
-<button id="prompt" class="glass" data-key="e" hidden></button><div id="toast" class="glass" hidden></div>
-<div id="ride" class="row"><div id="telemetry" hidden><span id="gear">1</span><div id="rpmBar"><div id="rpmFill"></div></div><span id="txMode">AUTO</span></div><div id="speed"></div><button class="glass" data-key="v"><span data-i="car"></span><span id="rideLabel">Vehicles</span><kbd>V</kbd></button></div>
-<div id="perfHud" hidden></div>
-<div id="touch"><button data-move="a">←</button><button data-move="w">↑</button><button data-move="s">↓</button><button data-move="d">→</button><button data-key="j">👊</button><button data-key="e">E</button><button data-key=" ">⤒</button></div>
-</div>
-<div id="overlay" hidden><section id="panel" class="glass"></section></div>
-<div id="load"><div><span>LPU</span> &nbsp; CAMPUS LIFE</div></div>
-<script>/*game*/</script></body></html>
+<div id="root"></div>
+<script defer src="./app.js"></script>
+</body></html>

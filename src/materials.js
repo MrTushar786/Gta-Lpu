@@ -61,21 +61,26 @@ export const surfaceState={
  reflectMap:{value:emptyTex},
  reflectMatrix:{value:new T.Matrix4()},
  mirrorOn:{value:0},
+ brickTex:{value:emptyTex},
+ tileTex:{value:emptyTex},
+ hasPhoto:{value:0},
 }
 
 // scale: metres per grain; vary: tone variation; ramp/mix: colour drift; bump: normal strength; rough: roughness variation
 // streak: rain marks below ledges; base: splashed dirt near the ground; brick: [width,height,half joint] in metres
+// photo: 1=brick_wall_02, 2=grey_tiles; photoMix: blend weight preserving architectural palette hue
 const kinds={
- plaster:{scale:1,vary:.22,ramp:0xffdfba,mix:.48,bump:.16,rough:.14,streak:.68,base:.82},
- brick:{scale:1,vary:.19,ramp:0xffcfa6,mix:.42,bump:.36,rough:.14,streak:.58,base:.74,brick:[.25,.078,.006],joint:.14},
- panel:{scale:1.2,vary:.17,ramp:0xeee0cc,mix:.38,bump:.13,rough:.18,streak:.82,base:.68,brick:[1.9,.52,.008],joint:.09},
- tile:{scale:.7,vary:.1,ramp:0xf4e8d8,mix:.28,bump:.05,rough:.18,brick:[.6,.6,.004],joint:.06},
+ plaster:{scale:1,vary:.22,ramp:0xffdfba,mix:.48,bump:.24,rough:.18,streak:.68,base:.82,photo:2,photoMix:.38},
+ brick:{scale:1,vary:.18,ramp:0xffcfa6,mix:.38,bump:.48,rough:.20,streak:.62,base:.76,brick:[.25,.078,.006],joint:.14,wet:.08,photo:1,photoMix:.84},
+ panel:{scale:1.2,vary:.17,ramp:0xeee0cc,mix:.36,bump:.24,rough:.22,streak:.82,base:.68,brick:[1.9,.52,.008],joint:.10,wet:.08,photo:2,photoMix:.48},
+ tile:{scale:.7,vary:.12,ramp:0xf4e8d8,mix:.28,bump:.22,rough:.22,brick:[.65,.65,.005],joint:.07,wet:.16,photo:2,photoMix:.56},
+ solar:{scale:1,vary:.08,ramp:0x2b4b8a,mix:.25,bump:.08,rough:.08,wet:.12,solar:1},
  metal:{scale:.5,vary:.18,ramp:0xd9c4a8,mix:.38,bump:.06,rough:.24,streak:.3,base:.42,rust:.65},
  wood:{scale:.45,vary:.16,ramp:0xffc688,mix:.62,bump:.06,rough:.2,grain:1},
  fabric:{scale:.16,vary:.15,ramp:0xf4e8dc,mix:.3,bump:.02,rough:.08,sheen:.42,glow:0xfff4e8},
  skin:{scale:.08,vary:.08,ramp:0xffb89e,mix:.42,bump:0,rough:.1,sheen:.68,glow:0xff7e50},
  hair:{scale:.05,vary:.48,ramp:0xc9a58a,mix:.32,bump:.03,rough:.16,sheen:.46,glow:0xb98d6a},
- carpaint:{scale:.45,vary:.04,ramp:0xf6ebdc,mix:.2,bump:.02,rough:.09,base:.65},
+ carpaint:{scale:.45,vary:.04,ramp:0xf6ebdc,mix:.2,bump:.026,rough:.09,base:.65},
  leafy:{scale:.25,vary:.68,ramp:0xd8ff9a,mix:.62,bump:.32,rough:.12,sheen:.34,glow:0xb6ff66},
  soil:{scale:1.25,vary:.44,ramp:0xffcf9d,mix:.75,bump:.58,rough:.12,cracks:.52},
  grass:{scale:.8,vary:.56,ramp:0xffe486,mix:.72,bump:.42,rough:.1},
@@ -91,9 +96,13 @@ const vertex=local=>`#include <project_vertex>
  vec4 surfWorld=modelMatrix*sp;
  vSurfH=surfWorld.y;
  vSurfMirror=reflectMatrix*surfWorld;
- ${local?'vSurfP=sp.xyz*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));vSurfN=sn;'
+ ${local?`vSurfP=sp.xyz*vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz));vSurfN=sn;
+  vec3 lgn=normalize(sn);float llv=step(.65,abs(lgn.y));
+  vec2 ls=normalize(vec2(lgn.z,-lgn.x)+vec2(1e-5,0.));
+  vec3 lt1=llv>.5?vec3(1.,0.,0.):vec3(ls.x,0.,ls.y),lt2=llv>.5?vec3(0.,0.,1.):vec3(0.,1.,0.);
+  vSurfT1=(modelViewMatrix*vec4(lt1,0.)).xyz;vSurfT2=(modelViewMatrix*vec4(lt2,0.)).xyz;`
  :'vSurfP=surfWorld.xyz;vSurfN=mat3(modelMatrix)*sn;'}`
-const VARYING='varying vec3 vSurfP,vSurfN;varying float vSurfH;varying vec4 vSurfMirror;\n'
+const VARYING=local=>`varying vec3 vSurfP,vSurfN${local?',vSurfT1,vSurfT2':''};varying float vSurfH;varying vec4 vSurfMirror;\n`
 const AXES=`vec3 gn=normalize(vSurfN);float level=step(.65,abs(gn.y));
  vec2 side=normalize(vec2(gn.z,-gn.x)+vec2(1e-5,0.));
  vec2 uvS=level>.5?vSurfP.xz:vec2(dot(vSurfP.xz,side),vSurfP.y);`
@@ -102,17 +111,19 @@ export function finish(material,kind,{local=false}={}){
  const k=kinds[kind]
  if(!k)return material
  material.userData.finished=true
+ material.userData.look=kind
  material.onBeforeCompile=shader=>{
   const vec=(...v)=>({value:new T.Vector4(...v)})
   Object.assign(shader.uniforms,{
    surfNoise:{value:field},surfSlope:{value:slopes},surfOn:surfaceState.on,sNight:surfaceState.night,
+   surfBrickTex:surfaceState.brickTex,surfTileTex:surfaceState.tileTex,surfHasPhoto:surfaceState.hasPhoto,
    reflectMap:surfaceState.reflectMap,reflectMatrix:surfaceState.reflectMatrix,mirrorOn:surfaceState.mirrorOn,
    sA:vec(k.scale,k.vary,k.mix,k.bump),sB:vec(k.rough,k.streak||0,k.base||0,k.wet||0),sC:vec(k.tar||0,k.cracks||0,k.rust||0,k.sheen||0),
-   sBrick:vec(...(k.brick||[0,0,0]),k.joint||0),sGrain:{value:k.grain||0},
+   sBrick:vec(...(k.brick||[0,0,0]),k.joint||0),sPhoto:vec(k.photo||0,k.photoMix||0,k.solar||0,0),sGrain:{value:k.grain||0},
    sRamp:{value:new T.Color(k.ramp)},sGlow:{value:new T.Color(k.glow||0)},sDust:{value:new T.Color(0x886443)},
   })
-  shader.vertexShader='uniform mat4 reflectMatrix;\n'+VARYING+shader.vertexShader.replace('#include <project_vertex>',vertex(local))
-  shader.fragmentShader=VARYING+'uniform sampler2D surfNoise,surfSlope,reflectMap;uniform float mirrorOn,sNight;uniform vec4 sA,sB,sC,sBrick;uniform vec3 sRamp,sGlow,sDust;uniform float surfOn,sGrain;\n'+shader.fragmentShader
+  shader.vertexShader='uniform mat4 reflectMatrix;\n'+VARYING(local)+shader.vertexShader.replace('#include <project_vertex>',vertex(local))
+  shader.fragmentShader=VARYING(local)+'uniform sampler2D surfNoise,surfSlope,reflectMap,surfBrickTex,surfTileTex;uniform float mirrorOn,sNight,surfHasPhoto;uniform vec4 sA,sB,sC,sBrick,sPhoto;uniform vec3 sRamp,sGlow,sDust;uniform float surfOn,sGrain;\n'+shader.fragmentShader
    .replace('#include <map_fragment>',`#include <map_fragment>
     float sRough=0.,sMetal=0.,sWet=0.;vec2 sSlope=vec2(0.);
     ${AXES}
@@ -123,14 +134,45 @@ export function finish(material,kind,{local=false}={}){
      diffuseColor.rgb*=1.+((broad.r-.5)*1.15+(mid.g-.5)*.9+(grit.b-.5)*.85)*sA.y;
      diffuseColor.rgb*=mix(vec3(1.),sRamp,smoothstep(.44,.68,broad.g)*sA.z);
      if(sGrain>0.)diffuseColor.rgb*=.78+.42*smoothstep(.3,.72,texture2D(surfNoise,vec2(q.x/1.7,q.y/.23)).g);
-     if(sBrick.x>0.){
+     float vDistSq=dot(vViewPosition,vViewPosition);
+     #ifndef USE_MAP
+     // World-space Poly Haven CC0 photographic textures on buildings (zero UV stretching, zero extra draw calls!)
+     if(sPhoto.x>.5&&surfHasPhoto>.5){
+      bool isBrick=sPhoto.x<1.5;
+      vec2 pUv=isBrick?(uvS/vec2(2.6,2.2)):(uvS/(sBrick.x>1.?6.2:4.6));
+      vec3 pCol=isBrick?texture2D(surfBrickTex,pUv).rgb:texture2D(surfTileTex,pUv).rgb;
+      float pLum=dot(pCol,vec3(.2126,.7152,.0722));
+      float pNorm=isBrick?clamp(pLum/0.289,0.38,1.58):clamp(pLum/0.123,0.48,1.52);
+      vec3 pTint=isBrick?mix(vec3(1.),clamp(pCol/max(pLum,0.03),0.72,1.28),0.34):vec3(1.);
+      diffuseColor.rgb*=mix(vec3(1.),pNorm*pTint,sPhoto.y);
+      sRough+=(1.-pNorm)*(isBrick?.26:.18);
+      // Real photographic brick/stone edge bump slopes faded past ~52m for crisp 4K + 60 FPS headroom
+      if(vDistSq<2704.){
+       float pFade=1.-smoothstep(26.,52.,sqrt(vDistSq));
+       float eps=isBrick?0.0055:0.007;
+       float pLx=isBrick?dot(texture2D(surfBrickTex,pUv+vec2(eps,0.)).rgb,vec3(.2126,.7152,.0722))/0.289:dot(texture2D(surfTileTex,pUv+vec2(eps,0.)).rgb,vec3(.2126,.7152,.0722))/0.123;
+       float pLy=isBrick?dot(texture2D(surfBrickTex,pUv+vec2(0.,eps)).rgb,vec3(.2126,.7152,.0722))/0.289:dot(texture2D(surfTileTex,pUv+vec2(0.,eps)).rgb,vec3(.2126,.7152,.0722))/0.123;
+       sSlope+=clamp(vec2(pLum/(isBrick?0.289:0.123)-pLx,pLum/(isBrick?0.289:0.123)-pLy)*3.4,-1.2,1.2)*pFade;
+      }
+     }
+     if(sPhoto.z>.5){
+      // Rooftop photovoltaic silicon cells with crisp silver busbars & specular sky sheen
+      vec2 sc=fract(uvS/vec2(.28,.34));
+      vec2 pxS=fwidth(uvS/vec2(.28,.34))+1e-4;
+      float grid=max(1.-smoothstep(.025,.025+pxS.x,min(sc.x,1.-sc.x)),1.-smoothstep(.025,.025+pxS.y,min(sc.y,1.-sc.y)));
+      float bus=1.-smoothstep(.008,.008+pxS.x,abs(sc.x-.5));
+      diffuseColor.rgb=mix(diffuseColor.rgb*(.82+.32*mid.g),vec3(.68,.74,.82),max(grid*.75,bus*.42));
+      sRough=-.72+grid*.25;sMetal=.58;
+     }
+     #endif
+     if(sBrick.x>0.&&(sPhoto.x<.5||sPhoto.x>1.5||surfHasPhoto<.5)){
       vec2 bc=uvS/sBrick.xy;float row=floor(bc.y);bc.x+=mod(row,2.)*.5;
       vec2 f=fract(bc),px=fwidth(bc)+1e-4,half_=sBrick.z/sBrick.xy;
       vec2 gap=1.-smoothstep(half_-px*.5,half_+px*.5,min(f,1.-f));
       float mortar=max(gap.x,gap.y),near=1.-smoothstep(.22,.75,max(px.x,px.y));
       float h=fract(sin(dot(vec2(floor(bc.x),row),vec2(41.3,289.1)))*43758.5453);
-      diffuseColor.rgb*=1.+(h-.5)*.48*near;
-      diffuseColor.rgb*=mix(vec3(1.),vec3(.72,.66,.70),step(.89,h)*near);
+      diffuseColor.rgb*=1.+(h-.5)*.44*near;
+      diffuseColor.rgb*=mix(vec3(1.),vec3(.74,.69,.72),step(.89,h)*near);
       diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.45+vec3(.24,.21,.18),mortar*near*sBrick.w*6.2);
       vec2 lip=half_*3.2;
       sSlope+=(step(1.-lip,f)-step(f,lip))*near*.95;
@@ -143,9 +185,10 @@ export function finish(material,kind,{local=false}={}){
        diffuseColor.rgb*=1.-streak*sB.y*.38*(.35+mid.g);
       }
       if(sB.z>0.){
-       float low=(1.-smoothstep(.02,1.25,vSurfH+(mid.r-.5)*1.6))*sB.z;
-       diffuseColor.rgb=mix(diffuseColor.rgb,sDust,low*.58);
-       sRough+=low*.16;
+       float maxH=${local?'.52':'1.25'};
+       float low=(1.-smoothstep(.02,maxH,vSurfH+(mid.r-.5)*${local?'.35':'1.6'}))*sB.z;
+       diffuseColor.rgb=mix(diffuseColor.rgb,sDust,low*${local?'.48':'.58'});
+       sRough+=low*${local?'.38':'.16'};
       }
      }else{
       if(sC.x>0.){
@@ -167,21 +210,23 @@ export function finish(material,kind,{local=false}={}){
       float rust=smoothstep(.63,.74,mid.r+(grit.b-.5)*.55)*sC.z;
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.21,.075,.025)*(.6+grit.g),rust);sRough+=rust*.42;sMetal=rust*.82;
      }
-     // Distance-fade high-frequency normal perturbation past ~44m to avoid 4K moire & save 2 texture fetches
-     if(sA.w>0.&&dot(vViewPosition,vViewPosition)<2025.){
-      float sFade=1.-smoothstep(22.,44.,length(vViewPosition));
-      sSlope+=((texture2D(surfSlope,q/(sA.x*1.85)).rg*2.-1.)+(texture2D(surfSlope,q/(sA.x*7.6)).ba*2.-1.)*.85)*sFade;
+     // Distance-fade high-frequency normal perturbation past ~52m on buildings (28m local cars)
+     if(sA.w>0.&&vDistSq<${local?'784.':'2704.'}){
+      float sFade=1.-smoothstep(${local?'12.,28.':'26.,52.'},sqrt(vDistSq));
+      sSlope+=((texture2D(surfSlope,q/(sA.x*${local?'.22':'1.85'})).rg*2.-1.)+(texture2D(surfSlope,q/(sA.x*7.6)).ba*2.-1.)*${local?'.25':'.85'})*sFade;
      }
     }`)
    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
     roughnessFactor=mix(clamp(roughnessFactor+sRough,.05,1.),.06,sWet);`)
    .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
-    metalnessFactor=clamp(metalnessFactor*(1.-sMetal),0.,1.);`)
+    metalnessFactor=sPhoto.z>.5?sMetal:clamp(metalnessFactor*(1.-sMetal),0.,1.);`)
    .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-    ${local?'':`if(surfOn>.5){
-     vec3 T1=level>.5?vec3(1.,0.,0.):vec3(side.x,0.,side.y),T2=level>.5?vec3(0.,0.,1.):vec3(0.,1.,0.);
-     normal=normalize(normal+(viewMatrix*vec4(T1*sSlope.x+T2*sSlope.y,0.)).xyz*sA.w*(1.-sWet*.88));
-    }`}`)
+    if(surfOn>.5&&sA.w>0.){
+     ${local
+      ?'normal=normalize(normal+(vSurfT1*sSlope.x+vSurfT2*sSlope.y)*sA.w*(1.-sWet*.88));'
+      :`vec3 T1=level>.5?vec3(1.,0.,0.):vec3(side.x,0.,side.y),T2=level>.5?vec3(0.,0.,1.):vec3(0.,1.,0.);
+        normal=normalize(normal+(viewMatrix*vec4(T1*sSlope.x+T2*sSlope.y,0.)).xyz*sA.w*(1.-sWet*.88));`}
+    }`)
    .replace('#include <opaque_fragment>',`
     if(surfOn>.5){
      vec3 vDirN=normalize(vViewPosition);
@@ -209,7 +254,7 @@ export function finish(material,kind,{local=false}={}){
     }
     #include <opaque_fragment>`)
  }
- material.customProgramCacheKey=()=>local?'finish-local-v3':'finish-v3'
+ material.customProgramCacheKey=()=>local?'finish-local-v7':'finish-v7'
  return material
 }
 
@@ -218,8 +263,8 @@ export function windows(material){
  material.userData.finished=true
  material.onBeforeCompile=shader=>{
   Object.assign(shader.uniforms,{surfOn:surfaceState.on,sNight:surfaceState.night})
-  shader.vertexShader='uniform mat4 reflectMatrix;\n'+VARYING+shader.vertexShader.replace('#include <project_vertex>',vertex(false))
-  shader.fragmentShader=VARYING+'uniform float surfOn,sNight;\n'+shader.fragmentShader
+  shader.vertexShader='uniform mat4 reflectMatrix;\n'+VARYING(false)+shader.vertexShader.replace('#include <project_vertex>',vertex(false))
+  shader.fragmentShader=VARYING(false)+'uniform float surfOn,sNight;\n'+shader.fragmentShader
    .replace('#include <map_fragment>',`#include <map_fragment>
     ${AXES}
     float row=floor((vSurfP.y-.25)/3.42),rise=vSurfP.y-1.95-3.42*row,bay=uvS.x/1.18;
@@ -256,7 +301,7 @@ export function windows(material){
     vec3 warmRoom=vec3(1.15,.68,.28),coolRoom=vec3(.78,.94,1.22);
     float ceilingBand=.65+.85*smoothstep(.15,.9,roomHit.y);
     float blindMask=1.-blinds*.45;
-    totalEmissiveRadiance+=mix(warmRoom,coolRoom,step(.68,h))*roomOn*ceilingBand*blindMask*(1.1+2.2*h2);`)
+    totalEmissiveRadiance+=mix(warmRoom,coolRoom,step(.68,h))*roomOn*ceilingBand*blindMask*(.42+1.08*h2);`)
  }
  material.customProgramCacheKey=()=>'window-v2'
  return material
