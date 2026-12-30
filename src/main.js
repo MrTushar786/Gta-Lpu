@@ -1,18 +1,19 @@
 import views from '../views.json'
-import {T,scene,camera,renderer,$,loadTextures,light,golden,toSun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
+import {T,scene,camera,renderer,$,loadTextures,light,golden,toSun,sun,group,ring,sin,cos,pi,clamp,shade,rand,ball,box} from './engine'
 import {surfaceState} from './materials'
 import {createGrass} from './flora'
 import {createPost,createDust,createTracks,reflect,beamLight} from './fx'
+import {createPerfManager,PRESETS,PRESET_ORDER} from './perf'
 import {campus,fixed,places,gates,roads,trees,lampSpots,free,height,makeCampus,walls,polygons,blocked,onRoad,angle,local,origin,mapArt,surfaceAt,flora} from './world'
-import {student,leader,leaders,nameTag,vehicle,specs} from './models'
+import {student,leader,leaders,nameTag,vehicle,specs,torqueAt} from './models'
 import * as rooms from './rooms'
 const icons={sun:'<circle cx="12" cy="12" r="5" fill="currentColor"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4"/>',star:'<path fill="currentColor" d="m12 2 3 6.5 7 .9-5.1 5 .99 7-5.9-3.3-6.2 3.3 1.1-7-5-5 7.1-.9Z"/>',sound:'<path d="M3 9v6h4l5 4V5L7 9ZM16 8q4 4 0 8M19 5q7 7 0 14"/>',mute:'<path d="M3 9v6h4l5 4V5L7 9ZM16 9l6 6m0-6-6 6"/>',pin:'<path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/>',pause:'<path stroke-width="4" d="M8 5v14m8-14v14"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',car:'<path d="M3 12 5 6q.3-1 2-1h10q1.6 0 2 1l2 6v6H3Zm0 0h18M5 18v2m14-2v2M6 15h2m8 0h2M2 10h2m16 0h2"/>'}
 const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+icons[k]+'</svg>'
 document.querySelectorAll('[data-i]').forEach(el=>el.innerHTML=icon(el.dataset.i))
-const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99},held={},rides=[],crowd=[]
-let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false
+const P={x:origin[0],z:origin[1],y:0,yaw:angle,pitch:.145,v:0,lat:0,slip:0,steer:0,vy:0,walk:0,hp:100,lastHit:-99,gear:1,rpm:900,manual:false,shiftT:0,shiftCd:0,longG:0},held={},rides=[],crowd=[]
+let act='',actT=0,actLen=0,combo=0,comboUntil=0,hitstop=0,shake=0,hitGiven=false,downPos=null,pointerMoved=false,perf,showPerf=true
 let postcard=null,reveal=1,viewing=true,player,shadow,vehicleNow,indoor,follow,trip,clock=17.4,t=0,run=false,look=0,fp=false,lampsOn=null,siren=false,lap=0,swim=false,ballShot,challenge,screen='',selected,drag,toastUntil=0,interact,nearName='',audio,motor,gain,sound=true
-let data={xp:0,stamps:[],club:'',best:0,fx:true,hero:'ashok',outfit:{}}
+let data={xp:0,stamps:[],club:'',best:0,fx:true,quality:'perf',hero:'ashok',outfit:{}}
 // How each surface behaves under a tyre: sideways grip, bumpiness and dust thrown per wheel
 const surfaces={road:{grip:9,bump:.14,dust:.8},hard:{grip:8,bump:.22,dust:1.8},soil:{grip:3.6,bump:1,dust:15},dirt:{grip:3.9,bump:.85,dust:18},grass:{grip:4.2,bump:.75,dust:5},water:{grip:4,bump:.3,dust:0}}
 const hue=Object.fromEntries(Object.entries({road:0x9d9890,hard:0xc8b89c,soil:0xcaa876,dirt:0xbf9869,grass:0xa29e70,water:0xbfd0d4,smoke:0xdedbd6,rubber:0x0b0a09,mud:0x4f3b25}).map(([k,c])=>[k,new T.Color(c)]))
@@ -22,6 +23,7 @@ const companion={x:0,z:0,y:0,yaw:0,walk:0,v:0,side:0},trail=[],chase={gap:0,yaw:
 const otherHero=()=>data.hero==='ashok'?'rashmi':'ashok'
 const noon=new T.Color(1,1,1),amber=new T.Color(1,.72,.47),dusky=new T.Color(.16,.2,.3),dustLight=new T.Color(),focus=new T.Vector4(),bufferSize=new T.Vector2()
 try{Object.assign(data,JSON.parse(localStorage.getItem('LPU.v1')))}catch{}
+if(!PRESETS[data.quality])data.quality='perf'
 if(!leaders[data.hero])data.hero='ashok'
 data.outfit||={}
 const save=()=>{try{localStorage.setItem('LPU.v1',JSON.stringify(data))}catch{}}
@@ -142,7 +144,12 @@ function pause(){
  opt('Campus map','M',mapScreen)
  opt('Controls & activities','?',help)
  opt('Campus record','XP',record)
- opt('Effects',data.fx?'Full  ·  switch to light if the game stutters':'Light  ·  switch to full',()=>{data.fx=!data.fx;save();close();toast('Effects '+(data.fx?'full':'light'))})
+ opt('Graphics & FPS',PRESETS[data.quality].label+'  ·  DRS 60 FPS',()=>{
+  panel('Graphics preset','Dynamic Resolution Scaling targets locked 60 FPS with crisp native UI. Toggle FPS bar with F2.')
+  for(const k of PRESET_ORDER)opt(PRESETS[k].label,PRESETS[k].note,()=>{
+   data.quality=k;data.fx=PRESETS[k].post||PRESETS[k].mirror;perf?.setTier(k);save();close();toast('Graphics: '+PRESETS[k].label)
+  },$('panel'),data.quality===k?'active':'')
+ })
  opt('Change time','Morning / Noon / Sunset / Night',()=>{panel('Time of day');['Morning','Noon','Sunset','Night'].forEach((n,i)=>opt(n,'',()=>{clock=[7.2,12,17.17,21][i];close()}))})
  opt('Return to theatre','Reset position',()=>{travel(places[0]);P.x=origin[0];P.z=origin[1];reveal=1;viewing=true})
 }
@@ -154,7 +161,7 @@ function record(){
 }
 function help(){
  panel('How to play','Walk up to a building and press E, or use the map to fast travel to its entrance. Visit DSW, play sports, try a class or take an ambulance assignment at Uni Hospital. This is an unofficial fan-made game: the characters are cartoon likenesses, not endorsed by the people or the university.')
- for(let [k,f] of [['W / S','Forward / reverse'],['A / D','Turn left / right'],['Shift + A / D','Drift while driving'],['Drag','Look around'],['J / Click','Boxing combo (fight!)'],['G / X','Heavy kick'],['K / Right-click','Guard / block'],['Shift / Space','Run / jump or brake'],['E / V','Interact / 7 vehicles'],['F / P','Campus views / theatre'],['M / C','Map / camera'],['H / R','Siren / recenter view'],['L / T','Headlights / switch character'],['Esc','Pause or go back']])opt(k,f,close)
+ for(let [k,f] of [['W / S','Forward / reverse'],['A / D','Turn left / right'],['Shift + A / D','Drift while driving'],['N · Q / B','Auto/Manual · Shift down/up'],['Drag','Look around'],['J / Click','Boxing combo (fight!)'],['G / X','Heavy kick'],['K / Right-click','Guard / block'],['Shift / Space','Run / jump or brake'],['E / V','Interact / 7 vehicles'],['F / P','Campus views / theatre'],['F2','Toggle FPS / DRS bar'],['M / C','Map / camera'],['H / R','Siren / recenter view'],['L / T','Headlights / switch character'],['Esc','Pause or go back']])opt(k,f,close)
 }
 // The static part of the campus map is drawn once: ground, roads, buildings and trees
 const MAP={x:150,z:340,w:1310,h:1720}
@@ -237,7 +244,7 @@ function mapScreen(p=trip||follow||places[0]){
 }
 function reset(){
  reveal=0;viewing=false
- Object.assign(P,{v:0,lat:0,slip:0,steer:0,y:0,vy:0,pitch:.145,pitchTarget:null});look=0;fp=false;swim=false;lap=0;ballShot=null;tracks.lift()
+ Object.assign(P,{v:0,lat:0,slip:0,steer:0,y:0,vy:0,pitch:.145,pitchTarget:null,gear:1,rpm:800,shiftT:0,shiftCd:0,longG:0});look=0;fp=false;swim=false;lap=0;ballShot=null;tracks.lift()
 }
 function travel(p){
  if(indoor)exitRoom()
@@ -432,6 +439,11 @@ function action(k){
  if(k==='p'&&!indoor){travel(places[0]);P.x=origin[0];P.z=origin[1];reveal=1;viewing=true;return}
  if('wasdcre '.includes(k))viewing=false
  if(k==='f'){viewpoints();return}
+ if(k==='f2'){showPerf=!showPerf;$('perfHud').hidden=!showPerf;return}
+ if(k==='n'&&vehicleNow){P.manual=!P.manual;toast(P.manual?'Manual gearbox (Q down · B up)':'Automatic gearbox');return}
+ if(k==='q'&&vehicleNow&&P.manual){if(P.gear>-1){P.gear--;P.shiftT=.14;P.shiftCd=.28;ping(260,.06,.02)}return}
+ if((k==='b'||k===']')&&vehicleNow&&P.manual){if(P.gear<vehicleNow.s.gears.length){P.gear++;P.shiftT=.14;P.shiftCd=.28;ping(440,.06,.02)}return}
+ if(k==='['&&vehicleNow&&P.manual){if(P.gear>-1){P.gear--;P.shiftT=.14;P.shiftCd=.28;ping(260,.06,.02)}return}
  if(k==='m')mapScreen()
  if(k==='v')vehicles()
  if(k==='help'||k==='?')help()
@@ -525,17 +537,46 @@ function simulate(dt){
  let acc=0,yawRate=0,surface
  if(v){
   const s=v.s,drift=held.shift&&Math.abs(P.v)>3
-  P.steer=damp(P.steer,turn*(drift?.7:.56)/(1+Math.abs(P.v)*.038),6.8,dt)
-  const brake=held[' ']||P.v*throttle<0
+  const speedRatio=clamp(Math.abs(P.v)/Math.max(12,s.v),0,1)
+  // Speed-sensitive steering with subtle counter-steer assist opposing rear-end slides during drift
+  const maxSteer=(drift?.72:.58)/(1+speedRatio*1.15)
+  const counterAssist=drift&&Math.abs(P.v)>5?-clamp(P.slip*.18,-.12,.12):0
+  P.steer=damp(P.steer,turn*maxSteer+counterAssist,7.2,dt)
+  if(P.shiftT>0)P.shiftT=Math.max(0,P.shiftT-dt)
+  if(P.shiftCd>0)P.shiftCd=Math.max(0,P.shiftCd-dt)
+
+  // Automatic Reverse / 1st switching when nearly stopped
+  if(!P.manual){
+   if(P.gear>=0&&throttle<-.05&&P.v<.9)P.gear=-1
+   else if(P.gear===-1&&throttle>.05&&P.v>-.9)P.gear=1
+  }
+  const activeThrottle=P.gear===-1?Math.max(0,-throttle):Math.max(0,throttle)
+  const brake=held[' ']||(P.gear===-1?throttle>.05&&P.v<-.3:throttle<-.05&&P.v>.3)
   const road=onRoad(P.x,P.z,0,true)
   surface=surfaceAt(P.x,P.z)
-  // Low realistic aero drag so Sports Car / Sedan / SUV / Ambulance fly cleanly past 125-196 km/h!
-  const drag=.12+.0016*P.v*P.v+(road?0:.045*Math.abs(P.v))+(drift?.65:0)
-  acc=brake?-Math.sign(P.v)*s.brake:throttle*s.acc
+
+  // Wheel-coupled multi-gear RPM + bell-curve torque delivery + shift cut
+  const gearRatio=P.gear===-1?-s.gears[0]*.9:P.gear===0?0:s.gears[P.gear-1]
+  const wheelRpm=(Math.abs(P.v)/(2*pi*s.r))*60
+  const coupledRpm=wheelRpm*Math.abs(gearRatio)*s.final
+  const targetRpm=P.gear===0?s.idle+(s.redline-s.idle)*activeThrottle:clamp(Math.max(coupledRpm,s.idle),s.idle,s.redline)
+  P.rpm=damp(P.rpm,targetRpm,14,dt)
+  if(!P.manual&&P.gear>=1&&P.shiftCd<=0){
+   if(P.rpm>=s.upshift&&P.gear<s.gears.length&&activeThrottle>.2){P.gear++;P.shiftT=.12;P.shiftCd=.32}
+   else if(P.rpm<=s.downshift&&P.gear>1){P.gear--;P.shiftT=.08;P.shiftCd=.30}
+  }
+  const tMult=P.shiftT>0||P.gear===0?0:torqueAt(s,P.rpm)
+  const gearBoost=P.gear>0?(1+.28*Math.max(0,(s.gears[P.gear-1]/s.gears[0])-.25)):1
+  const dir=P.gear===-1?-1:1
+  const drag=.12+s.drag*P.v*P.v+(road?0:.045*Math.abs(P.v))+(drift?.65:0)
+  acc=brake?(Math.abs(P.v)>.05?-Math.sign(P.v)*s.brake:0):dir*activeThrottle*s.acc*tMult*gearBoost
+  P.longG=damp(P.longG,acc/9.81,8,dt)
   const next=P.v+dt*acc
-  P.v=brake&&P.v*next<0?0:Math.sign(next)*clamp(Math.abs(next)-drag*dt,0,next<0?10:s.v)
-  const lateral=(road?9.5:6.8)/Math.max(1,Math.abs(P.v)*.62)
-  yawRate=clamp(Math.tan(P.steer)*P.v/s.base,-lateral,lateral)*(drift?1.7:1)
+  P.v=brake&&(Math.abs(P.v)<=.05||P.v*next<=0)?0:Math.sign(next)*clamp(Math.abs(next)-drag*dt,0,next<0?12:s.v)
+  const lateral=(road?9.6:6.9)/Math.max(1,Math.abs(P.v)*.62)
+  // Trail-braking weight transfer slightly sharpens turn-in under braking
+  const weightTransfer=brake?1.12:1
+  yawRate=clamp(Math.tan(P.steer)*P.v/s.base,-lateral,lateral)*(drift?1.72:weightTransfer)
   const turned=yawRate*dt,c=cos(turned),n=sin(turned)
   P.yaw+=turned
   // momentum keeps its direction while the body turns, until the tyres pull it back into line
@@ -739,55 +780,60 @@ function graphics(){
   (!indoor&&(blocked(X,Z,.16,Y)||height(X,Z)>Y-.14))){travel=d-.19;break}
  }
  chase.gap=travel<chase.gap?travel:damp(chase.gap,travel,3.5,beat);travel=chase.gap
- const sx=shake>0?(Math.random()-.5)*shake:0,sy=shake>0?(Math.random()-.5)*shake:0
+ // Micro speed/slip/redline camera shake (zero post-FX cost!)
+ const speedNorm=v?clamp(Math.abs(P.v)/Math.max(15,v.s.v),0,1):0
+ const microShake=v&&!postcard?(speedNorm*speedNorm*.035+Math.abs(P.slip)*.055):0
+ const mx=microShake>0?Math.sin(t*31.7)*microShake:0,my=microShake>0?Math.cos(t*27.3)*microShake:0
+ const sx=(shake>0?(Math.random()-.5)*shake:0)+mx,sy=(shake>0?(Math.random()-.5)*shake:0)+my
  camera.position.set(P.x+dx*travel+sx,Math.max(.32,eye-sin(P.pitch)*travel+bounce*.45+sy),P.z+dz*travel)
  player.root.visible&&=travel>2.15
  if(fp&&v){
   camera.position.x-=sin(P.yaw)*(van?2.56:cart?1.49:.49)
   camera.position.z-=cos(P.yaw)*(van?2.56:cart?1.49:.49)
  }
- const targetRoll=v&&!postcard&&!fp?clamp(-P.slip*.045,-.038,.038):0
+ const targetRoll=v&&!postcard&&!fp?clamp(-P.slip*.048,-.042,.042):0
  smoothRoll=damp(smoothRoll,targetRoll,6,beat)
- camera.rotation.order='YXZ';camera.rotation.set(P.pitch,view,smoothRoll,'YXZ')
+ camera.rotation.order='YXZ';camera.rotation.set(P.pitch-clamp(P.longG*.012,-.025,.025),view,smoothRoll,'YXZ')
  const blend=reveal*reveal*(3-2*reveal)
  if(blend>0){
   camera.position.lerp(new T.Vector3(...views[0].slice(1,4)),blend)
   camera.rotation.set(P.pitch*(1-blend),view+(angle-view)*blend,0,'YXZ')
   if(blend>.7){player.root.visible=false;shadow.visible=false;partner.root.visible=false}
  }
- chase.fov=damp(chase.fov,62+(v?clamp((Math.abs(P.v)-6)/42,0,1)*19:0),5,beat)
+ chase.fov=damp(chase.fov,62+(v?speedNorm*speedNorm*21:0),6,beat)
  camera.fov=blend>.99?views[0][6]:chase.fov+10*blend;camera.updateProjectionMatrix()
+ const qcfg=perf?perf.cfg:PRESETS.perf
  if(postcard){
   const [name,X,Y,Z,yaw,pitch,fov]=postcard
   camera.position.set(X,Y,Z);camera.rotation.set(pitch,yaw,0,'YXZ')
   camera.fov=fov;camera.updateProjectionMatrix();player.root.visible=false;shadow.visible=false;partner.root.visible=false
-  light(X,Z,clock,indoor,t,data.fx)
- }else light(P.x,P.z,clock,indoor,t,data.fx)
+  light(X,Z,clock,indoor,t,qcfg.post,qcfg.shadowSpan,qcfg.shadows)
+ }else light(P.x,P.z,clock,indoor,t,qcfg.post,qcfg.shadowSpan,qcfg.shadows)
  if(!indoor){
-  const cull=postcard?620:275
+  const cull=postcard?620:qcfg.cullDist
   for(const o of fixed.children){
    const b=o.boundingSphere
    o.visible=b.center.distanceTo(camera.position)-b.radius<cull
   }
-  flora.update(camera.position,postcard?620:260,t)
+  flora.update(camera.position,postcard?620:qcfg.floraDist,t)
  }
- surfaceState.on.value=data.fx?1:0
- grass.mesh.visible=!indoor&&data.fx
+ surfaceState.on.value=qcfg.detail?1:0
+ grass.mesh.visible=!indoor&&qcfg.grass
  if(grass.mesh.visible)grass.update(camera.position)
  if(indoor)rooms.waves(t)
  const hour=clock,warm=indoor?0:golden(hour),day=clamp(Math.min(hour-5.5,19.4-hour),0,1),nightAmt=indoor?0:clamp(1-day*1.22,0,1)
  dust.points.visible=!indoor
  renderer.getDrawingBufferSize(bufferSize)
  dust.view(bufferSize.y,camera.fov,dustLight.copy(noon).lerp(amber,warm).lerp(dusky,indoor?0:1-day))
- reflect(scene,camera,[...fixed.children,...flora.meshes],t,data.fx&&!indoor,[grass.mesh,dust.points])
- if(!data.fx){renderer.render(scene,camera);return}
+ reflect(scene,camera,[...fixed.children,...flora.meshes],t,qcfg.mirror&&!indoor,[grass.mesh,dust.points])
+ if(!qcfg.post){renderer.render(scene,camera);return}
  focus.set(P.x,1,P.z,van?4.3:cart?2.9:1.7)
  post(scene,camera,{focus,speed:v&&!postcard?Math.abs(P.v):0,warm,time:t,night:nightAmt,dof:postcard?.36:0})
 }
 function hud(){
  if(audio){
   gain.gain.value=!screen&&sound&&vehicleNow?(siren?.055:.023):0
-  motor.frequency.value=siren?730+215*sin(t*5):56+Math.abs(P.v)*12
+  motor.frequency.value=siren?730+215*sin(t*5):vehicleNow?52+(P.rpm/Math.max(1000,vehicleNow.s.redline))*190:56+Math.abs(P.v)*12
  }
  if(screen||postcard)return
  $('time').textContent=[Math.floor(clock),Math.floor(clock*60)%60].map(n=>('0'+n).slice(-2)).join(':')
@@ -802,6 +848,14 @@ function hud(){
  $('rideLabel').textContent=vehicleNow?.name||'Vehicles'
  $('ride').hidden=!!indoor
  $('speed').innerHTML=vehicleNow?Math.round(Math.abs(P.v)*3.6)+' <small>km/h</small>':''
+ $('telemetry').hidden=!vehicleNow
+ if(vehicleNow){
+  $('gear').textContent=P.gear===-1?'R':P.gear===0?'N':'G'+P.gear
+  $('rpmFill').style.width=Math.round(clamp((P.rpm-vehicleNow.s.idle)/(vehicleNow.s.redline-vehicleNow.s.idle),0,1)*100)+'%'
+  $('txMode').textContent=P.manual?'MAN':'AUTO'
+ }
+ $('perfHud').hidden=!showPerf||!perf
+ if(showPerf&&perf)$('perfHud').textContent=perf.stats()+' | '+PRESETS[perf.tier].label
  const near=indoor||places.slice().sort((a,b)=>dist(a)-dist(b))[0]
  $('zone').textContent=indoor?near.name:dist(near)<36?near.name:'Campus Road'
  if(follow&&!indoor&&dist(follow)<4)follow=null
@@ -826,6 +880,8 @@ function changePlayer(){
 async function boot(){
  await loadTextures();makeCampus();changePlayer();regroup()
  post=createPost();dust=createDust(scene);tracks=createTracks(campus);grass=createGrass(campus,surfaceAt)
+ perf=createPerfManager(renderer,camera,sun,{initial:data.quality,targetFps:60})
+ addEventListener('resize',()=>perf.onResize())
  shadow=shade(scene,0,.09,0,1.5,1.1)
  rides.push(
   vehicle(campus,'E-cart',...local(-8,-3),angle-1.1),
@@ -849,10 +905,12 @@ async function boot(){
  }
  let last=performance.now(),lastHUD=0
  function tick(now){
-  let dt=Math.min(.15,(now-last)/1000);last=now
+  let wallDt=(now-last)/1000
+  let dt=Math.min(.15,wallDt);last=now
   if(!screen){
    while(!postcard&&dt>0){let d=Math.min(dt,1/90);simulate(d);dt-=d}
    graphics()
+   perf?.tick(wallDt)
   }
   if(now-lastHUD>65){hud();lastHUD=now}
   requestAnimationFrame(tick)

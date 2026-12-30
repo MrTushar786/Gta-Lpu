@@ -31,6 +31,8 @@ kbd{display:inline-grid;place-items:center;font:12px Inter;min-width:22px;height
 #toast{top:15%;padding:11px 18px;max-width:90vw;white-space:normal}
 #ride{position:absolute;right:var(--gap);bottom:var(--gap);gap:12px;flex-direction:column;align-items:flex-end}
 #ride button{padding:12px 17px}#ride svg{width:25px;height:25px;color:var(--gold)}#speed{font:42px Barlow;text-shadow:0 2px 8px #0008}#speed small{font:13px Inter}
+#telemetry{display:flex;align-items:center;gap:8px;font:12px Inter;color:#dfe7ea;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums}#rpmBar{width:84px;height:5px;border-radius:99px;background:#ffffff2e;overflow:hidden}#rpmFill{height:100%;width:0%;background:linear-gradient(90deg,#39d98a,#ffae2b 75%,#ff3e30)}
+#perfHud{position:absolute;top:calc(var(--gap) + 54px);left:50%;transform:translateX(-50%);padding:4px 10px;border-radius:8px;background:#0a141eb8;border:1px solid #ffffff20;font:11px Inter;color:#c9ffd6;font-variant-numeric:tabular-nums;letter-spacing:.3px;pointer-events:none}
 #hero{position:absolute;top:calc(var(--gap) + 68px);left:var(--gap);gap:14px;padding:8px 13px;text-align:left}#hero b{display:block;font:20px/1.05 Barlow;letter-spacing:.4px}#hero small{display:block;font-size:10px;letter-spacing:.6px;color:var(--gold)}
 #objective{position:absolute;top:calc(var(--gap) + 65px);right:var(--gap);padding:12px 18px;border-right:3px solid var(--gold)}
 #overlay,#load{display:grid;place-items:center;background:#0a141e8f;backdrop-filter:blur(6px);z-index:2}
@@ -62,7 +64,8 @@ kbd{display:inline-grid;place-items:center;font:12px Inter;min-width:22px;height
 <div class="row" id="corner"><button id="radar" title="Campus map (M)"><canvas id="mini" width="420" height="420"></canvas></button><div class="row" id="area"><span data-i="pin"></span><span id="zone"></span></div></div>
 <div class="glass" id="bar"><button data-key="help"><kbd>W A S D</kbd> Move</button><button id="sprint"><kbd>Shift</kbd> Sprint</button><button data-key="j"><kbd>J</kbd> Fight</button><button data-key="e"><kbd>E</kbd> Interact</button><button data-key="v"><kbd>V</kbd> Cars</button><button data-key="m"><kbd>M</kbd> Map</button></div>
 <button id="prompt" class="glass" data-key="e" hidden></button><div id="toast" class="glass" hidden></div>
-<div id="ride" class="row"><div id="speed"></div><button class="glass" data-key="v"><span data-i="car"></span><span id="rideLabel">Vehicles</span><kbd>V</kbd></button></div>
+<div id="ride" class="row"><div id="telemetry" hidden><span id="gear">1</span><div id="rpmBar"><div id="rpmFill"></div></div><span id="txMode">AUTO</span></div><div id="speed"></div><button class="glass" data-key="v"><span data-i="car"></span><span id="rideLabel">Vehicles</span><kbd>V</kbd></button></div>
+<div id="perfHud" hidden></div>
 <div id="touch"><button data-move="a">←</button><button data-move="w">↑</button><button data-move="s">↓</button><button data-move="d">→</button><button data-key="j">👊</button><button data-key="e">E</button><button data-key=" ">⤒</button></div>
 </div>
 <div id="overlay" hidden><section id="panel" class="glass"></section></div>

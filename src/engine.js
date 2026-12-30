@@ -123,15 +123,16 @@ export function batch(g,sector=0){
  }
 }
 const shadowMax=2048
+void shadowMax
 export const sun=new T.DirectionalLight(0xffcb8d,3.8)
 const hemi=new T.HemisphereLight(0x8bb8f7,0x765c44,1.02)
 scene.add(hemi,sun,sun.target)
 renderer.shadowMap.autoUpdate=false
 renderer.shadowMap.needsUpdate=true
-sun.castShadow=true;sun.shadow.mapSize.set(shadowMax,shadowMax)
-Object.assign(sun.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:1,far:260})
+sun.castShadow=true;sun.shadow.mapSize.set(1024,1024)
+Object.assign(sun.shadow.camera,{left:-32,right:32,top:32,bottom:-32,near:1,far:240})
 sun.shadow.camera.updateProjectionMatrix()
-sun.shadow.bias=-.00022;sun.shadow.normalBias=.026;sun.shadow.radius=1.7
+sun.shadow.bias=-.00028;sun.shadow.normalBias=.03;sun.shadow.radius=1.5
 // Light-weight baseline fog for Light mode & planar reflections; Full mode layers rich height-based aerial perspective in post
 scene.fog=new T.FogExp2(0xd8c4b6,.0016)
 export const lamp=new T.MeshBasicMaterial({color:0xfff0c7})
@@ -150,14 +151,14 @@ const fwd=new T.Vector3(),snapLight=new T.Matrix4(),snapInv=new T.Matrix4(),tmpP
 export const toSun=new T.Vector3()
 let shadowSpan=48,shadowTick=0
 
-export function light(x,z,time,inside,elapsed=0,fullFx=true){
+export function light(x,z,time,inside,elapsed=0,fullFx=true,shadowSpanLimit=48,shadowOn=true){
  const day=clamp(Math.min(time-5.5,19.4-time),0,1),gold=golden(time),night=clamp(1-day*1.22,0,1)
  const dusk=clamp(Math.max((time-17.35)/1.35,(6.95-time)/1.1),0,1)
  surfaceState.night.value=inside?0:dusk
  // HDR emissive lamps trigger clean optical bloom after dusk without blowing out daylight
  lamp.color.copy(lampColour).multiplyScalar(1.1+dusk*4.8)
- pool.opacity=inside?0:dusk*(fullFx?.14:.42)
- if(contactMat)contactMat.opacity=fullFx?.32:.68
+ pool.opacity=inside?0:dusk*(fullFx?.16:.40)
+ if(contactMat)contactMat.opacity=fullFx?.34:(shadowOn?.56:.72)
  // Sun rises in the east, peaks at noon, sets low in the west-south-west
  const noon=Math.max(0,sin(pi*(time-5.8)/13.6))
  const el=day<.35?(16+20*night)*pi/180:(9+60*noon*noon)*pi/180
@@ -183,7 +184,9 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true){
  sun.intensity=inside?1.35:(.46+day*3.7+gold*.55)
  sun.color.copy(moonCol).lerp(noonSun,clamp(day*1.6,0,1)).lerp(amber,gold*.8)
  sun.shadow.normalBias=inside?.015:.024
- const wantSpan=inside?22:(camera.position.y>24?105:48)
+ if(!shadowOn||shadowSpanLimit<=0)return
+ const wantSpan=inside?22:(camera.position.y>24?Math.max(shadowSpanLimit,85):shadowSpanLimit)
+ const curRes=sun.shadow.mapSize.x||1024
  if(Math.abs(wantSpan-shadowSpan)>1){
   shadowSpan=wantSpan
   Object.assign(sun.shadow.camera,{left:-shadowSpan,right:shadowSpan,top:shadowSpan,bottom:-shadowSpan})
@@ -192,17 +195,17 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true){
  }
  if(inside){
   sun.position.set(x-16,58,z-44);sun.target.position.set(x,0,z)
-  if(sun.target.position.distanceToSquared(lastSunTarget)>.04||shadowTick++%3===0){
+  if(sun.target.position.distanceToSquared(lastSunTarget)>.04||shadowTick++%4===0){
    lastSunTarget.copy(sun.target.position);renderer.shadowMap.needsUpdate=true
   }
   return
  }
  // Forward-offset shadow frustum along camera view so crisp texels cover what the player sees
  camera.getWorldDirection(fwd);fwd.y=0;if(fwd.lengthSq()>1e-4)fwd.normalize()
- const lead=camera.position.y>24?8:18
+ const lead=camera.position.y>24?8:shadowSpan*.42
  const cx=x+fwd.x*lead,cz=z+fwd.z*lead
  // Light-space texel snapping eliminates crawling shadow edges while moving
- const texel=(shadowSpan*2)/shadowMax
+ const texel=(shadowSpan*2)/curRes
  snapLight.lookAt(toSun,tmpP.set(0,0,0),upVec)
  snapInv.copy(snapLight).invert()
  tmpP.set(cx,0,cz).applyMatrix4(snapInv)
@@ -210,9 +213,9 @@ export function light(x,z,time,inside,elapsed=0,fullFx=true){
  tmpP.y=Math.round(tmpP.y/texel)*texel
  tmpP.applyMatrix4(snapLight)
  sun.target.position.copy(tmpP)
- sun.position.copy(tmpP).addScaledVector(toSun,140)
- // Re-render shadow map only when light/view shifted or periodically for animated entities (huge 60fps win)
- if(sun.target.position.distanceToSquared(lastSunTarget)>.16||sun.position.distanceToSquared(lastSunPos)>.64||shadowTick++%3===0){
+ sun.position.copy(tmpP).addScaledVector(toSun,135)
+ // Re-render shadow map only when light/view shifted or every 4th tick for crisp 60 FPS
+ if(sun.target.position.distanceToSquared(lastSunTarget)>.20||sun.position.distanceToSquared(lastSunPos)>.80||shadowTick++%4===0){
   lastSunTarget.copy(sun.target.position);lastSunPos.copy(sun.position)
   renderer.shadowMap.needsUpdate=true
  }

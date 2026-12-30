@@ -1,4 +1,4 @@
-﻿import {build} from 'esbuild'
+import {build} from 'esbuild'
 import fs from 'node:fs'
 import sharp from 'sharp'
 const images={}
