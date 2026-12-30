@@ -530,10 +530,10 @@ function simulate(dt){
  if(v){
   const s=v.s,drift=held.shift&&Math.abs(P.v)>3
   const speedRatio=clamp(Math.abs(P.v)/Math.max(12,s.v),0,1)
-  // Weighted progressive steering rack: smooth turn-in, speed-sensitive lock, subtle drift counter-steer
-  const maxSteer=(drift?.64:.54)/(1+speedRatio*speedRatio*2.6+speedRatio*.5)
-  const counterAssist=drift&&Math.abs(P.v)>6?-clamp(P.slip*.16,-.10,.10):0
-  const steerRate=turn!==0?5.2:(7.8+speedRatio*4.5)
+  // Balanced speed-mapped steering rack: tight at low speed (~31 deg), agile mid-speed (~19 deg), planted at 170+ km/h (~11 deg)
+  const maxSteer=(drift?.66:.55)/(1+speedRatio*1.55)
+  const counterAssist=drift&&Math.abs(P.v)>6?-clamp(P.slip*.22,-.12,.12):0
+  const steerRate=turn!==0?6.4:(10.5+speedRatio*5.0)
   P.steer=damp(P.steer,turn*maxSteer+counterAssist,steerRate,dt)
   if(P.shiftT>0)P.shiftT=Math.max(0,P.shiftT-dt)
   if(P.shiftCd>0)P.shiftCd=Math.max(0,P.shiftCd-dt)
@@ -571,7 +571,7 @@ function simulate(dt){
    // REAL 3D rigidbody cannon-es RaycastVehicle step!
    const prevX=P.x,prevZ=P.z
    const sGrip=road?1:(surface==='hard'?.92:surface==='grass'?.68:.62)
-   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake*P.brakePedal,engineBrake:P.gear>0?.42:.25})
+   v.phys.step(dt,{engineAccel:brake?0:acc,brake,steer:P.steer,turning:turn!==0,drift,surfaceGrip:sGrip,bump:surfaces[surface].bump,maxSpeed:s.v,brakeRate:s.brake*P.brakePedal,engineBrake:P.gear>0?.42:.25})
    const st=v.phys.getState()
    // Verify campus building collision & bounce chassis realistically
    const clear=ok(st.x,st.z)
@@ -763,7 +763,7 @@ function graphics(){
    if(idx>=0){const p=lampSpots[idx];streetLights[i].position.set(p[0],p[1],p[2]);streetLights[i].intensity=42*dark}else streetLights[i].intensity=0
   }
  }else for(let i=0;i<3;i++)streetLights[i].intensity=0
- const a=(v?P.yaw+look-P.slip*.7:camYaw),bounce=v&&!v.phys?v.body.position.y:0
+ const a=(v?P.yaw+look+P.slip*.62:camYaw),bounce=v&&!v.phys?v.body.position.y:0
  const x=P.x-(cart?.27:0)*cos(P.yaw)+(cart?.14:bike?.13:0)*sin(P.yaw)
  const z=P.z+(cart?.27:0)*sin(P.yaw)+(cart?.14:bike?.13:0)*cos(P.yaw)
  player.root.position.set(x,P.y+.055+bounce,z);player.root.rotation.y=P.yaw

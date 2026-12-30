@@ -10,12 +10,12 @@ import {T,clamp} from './engine'
 // - rollInfluence 0.03-0.08 gives authentic corner lean without flipping
 // - isolated world per vehicle ensures parked cars never jitter or collide at spawn
 const PHYS_PROFILES={
- 'E-cart':     {mass:640,  chH:.48, rest:.24, stiff:32, dampC:4.0, dampR:4.8, grip:2.6, driftGrip:0.95, roll:.05, arb:1800, drive:'RWD', downforce:.0004},
- 'Ambulance':  {mass:2600, chH:.86, rest:.32, stiff:36, dampC:4.6, dampR:5.6, grip:2.5, driftGrip:1.05, roll:.06, arb:5200, drive:'RWD', downforce:.0005},
- 'Sports Car': {mass:1380, chH:.44, rest:.24, stiff:48, dampC:5.8, dampR:6.8, grip:3.4, driftGrip:1.15, roll:.03, arb:4600, drive:'AWD', downforce:.0026},
- 'SUV':        {mass:2100, chH:.74, rest:.36, stiff:26, dampC:3.6, dampR:4.4, grip:2.5, driftGrip:1.00, roll:.08, arb:4000, drive:'AWD', downforce:.0005},
- 'Sedan':      {mass:1540, chH:.48, rest:.28, stiff:34, dampC:4.4, dampR:5.2, grip:2.9, driftGrip:1.05, roll:.05, arb:3400, drive:'RWD', downforce:.0014},
- 'Campus Bus': {mass:6800, chH:1.10,rest:.34, stiff:38, dampC:5.2, dampR:6.4, grip:2.3, driftGrip:1.10, roll:.04, arb:9500, drive:'RWD', downforce:.0003},
+ 'E-cart':     {mass:640,  chH:.48, rest:.24, stiff:32, dampC:4.0, dampR:4.8, grip:3.4, frontGrip:4.6, driftGrip:1.05, roll:.11, arb:1400, drive:'RWD', downforce:.0004},
+ 'Ambulance':  {mass:2600, chH:.86, rest:.32, stiff:36, dampC:4.6, dampR:5.6, grip:3.3, frontGrip:4.4, driftGrip:1.10, roll:.14, arb:3800, drive:'RWD', downforce:.0005},
+ 'Sports Car': {mass:1380, chH:.44, rest:.24, stiff:48, dampC:5.8, dampR:6.8, grip:4.4, frontGrip:6.2, driftGrip:1.25, roll:.08, arb:3400, drive:'AWD', downforce:.0026},
+ 'SUV':        {mass:2100, chH:.74, rest:.36, stiff:26, dampC:3.6, dampR:4.4, grip:3.3, frontGrip:4.5, driftGrip:1.10, roll:.16, arb:2900, drive:'AWD', downforce:.0005},
+ 'Sedan':      {mass:1540, chH:.48, rest:.28, stiff:34, dampC:4.4, dampR:5.2, grip:3.8, frontGrip:5.2, driftGrip:1.15, roll:.12, arb:2500, drive:'RWD', downforce:.0014},
+ 'Campus Bus': {mass:6800, chH:1.10,rest:.34, stiff:38, dampC:5.2, dampR:6.4, grip:3.0, frontGrip:4.0, driftGrip:1.15, roll:.10, arb:7200, drive:'RWD', downforce:.0003},
 }
 
 const groundMat=new CANNON.Material('ground')
@@ -129,7 +129,7 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     wheels:vehicle.wheelInfos,
    }
   },
-  step(dt,{engineAccel=0,brake=false,steer=0,drift=false,surfaceGrip=1,bump=0,maxSpeed=40,brakeRate=14,engineBrake=.35}){
+  step(dt,{engineAccel=0,brake=false,steer=0,turning=false,drift=false,surfaceGrip=1,bump=0,maxSpeed=40,brakeRate=14,engineBrake=.35}){
    const wheels=vehicle.wheelInfos
    const totalForce=p.mass*engineAccel
    const frontShare=p.drive==='AWD'?.36:0
@@ -144,12 +144,12 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
     if(steer>0){steerL=outer;steerR=inner}else{steerL=-inner;steerR=-outer}
    }
 
-   // Progressive front/rear traction + front-biased brake pressure (62% front / 38% rear)
-   // Pure cannon-es tire friction handles stopping distance & combined slip naturally!
+   // Staggered front/rear traction: stronger front turn-in bite eliminates boat-like understeer;
+   // handbrake/drift softens rear grip smoothly for controllable slides.
    for(let i=0;i<4;i++){
     const isFront=i<2
     vehicle.setSteeringValue(i===0?steerL:i===1?steerR:0,i)
-    const mu=isFront?p.grip*surfaceGrip:(drift?p.driftGrip:p.grip)*surfaceGrip
+    const mu=isFront?p.frontGrip*surfaceGrip:(drift?p.driftGrip:p.grip)*surfaceGrip
     wheels[i].frictionSlip=mu
     const f=isFront?totalForce*frontShare*.5:totalForce*rearShare*.5
     vehicle.applyEngineForce(f,i)
@@ -186,6 +186,11 @@ export function createVehiclePhysics(name,spec,x,z,yaw){
    if(bump>.45&&spdSq>25&&Math.random()<dt*3){
     chassisBody.angularVelocity.x+=(Math.random()-.5)*bump*.06
     chassisBody.angularVelocity.z+=(Math.random()-.5)*bump*.08
+   }
+
+   // Straight-line caster stability: when steering wheel is released, damp residual yaw spin cleanly
+   if(!turning&&!drift&&vNorm>2){
+    chassisBody.angularVelocity.y*=Math.exp(-5.0*dt)
    }
 
    // Fixed 120 Hz physics substepping (consistent across 30 / 60 / 120 / 144 FPS!)
